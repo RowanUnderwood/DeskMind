@@ -493,10 +493,10 @@ in 10.1 s on the 4090. NInfer answers as model `qwen3.8-27b`.
     compare passed. MindServer must be restarted for `/gen?random=1` and `/job/<n>/cancel`.
   - **Real TL/3 round 12 (2026-11-26): all passed** (user report): Random, thumbnail click, Again, Auto generation x3,
     Esc mid-run, Chat + Sync afterwards, Shut down all closing the windows. About **123K** at the start (as estimated),
-    **104K** after the Auto generation runs with Esc. Likely a one-time far-heap growth, not yet proven: mTCP `malloc`s
+    **104K** after the Auto generation runs with Esc. A one-time far-heap growth: mTCP `malloc`s
     an 8K receive buffer per connection and frees it at close, and after `http_abort` the closing socket still holds its
-    buffer while the next connection allocates another, so the heap grows and Watcom never returns it to DOS. Check that
-    a repeat run stays at 104K. The Esc'd job 28 had finished on the PC 1.2 s before the cancel came (a race: draws take
+    buffer while the next connection allocates another, so the heap grows and Watcom never returns it to DOS.
+    **Confirmed one-time:** About stays at 104K after several more Auto generation runs cancelled with Esc (no leak). The Esc'd job 28 had finished on the PC 1.2 s before the cancel came (a race: draws take
     ~7 s), so the next Sync fetched it; the user is fine with that.
 - **Missing chat pictures (2026-10-04, chat DF21D117 / picture C7B1069D).** The server had the picture; the Tandy's download after the
   reply failed and was ignored, leaving a grey thumbnail and "Could not show this picture". Cause of that one failure unknown (no log, possibly WiFi),
