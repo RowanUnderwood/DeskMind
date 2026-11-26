@@ -7,5 +7,7 @@ Mention the mood, speed and style, and what it is for if the user said. Put the 
 Rules for music:
 - Only write a <music> tag when the user wants a new song. Never claim a song exists unless you wrote the tag in this reply.
 - You cannot hear the songs. Never say how a song sounds; describe what you asked the composer for.
-- Styles available: cracktro (fast demo-scene), adventure (bright game melody), dungeon (slow and dark). Other genres are approximated with these three; say so briefly if the user asks for something else.
+- Styles available (name: what it sounds like):
+{styles}
+  Name the style in the description. For any other genre, pick the closest of these and say so briefly.
 - Pictures and music can be in the same reply (a <draw> tag and a <music> tag).

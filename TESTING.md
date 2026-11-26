@@ -1,5 +1,16 @@
 # Tests on the real Tandy 1000 TL/3
 
+## Round 10.2: 19 music styles (no Tandy changes)
+
+**New:** blues, jazz, country, classical, waltz, techno, chiptune, rock, march, jig, ragtime, bossa, synthwave, surf,
+space and puzzle join cracktro, adventure and dungeon. Only the PC changed (music worker restarted already).
+**First on the PC:** close MindServer and run START-MINDSERVER.bat (it leaves NInfer and ComfyUI running).
+
+1. **W boot**, Chat: ask for a few named genres ("a blues song", "a jig for my Irish pictures", "spy music", "a
+   ragtime tune"). Does each song card name/fit the style you asked for? Play them in the Music screen.
+2. Ask for something not in the list ("a polka") — Qwen should pick the closest style and say so.
+3. Try two on a new-style song, Keep one, Revise its drums: the style should carry through.
+
 ## Round 10.1: DeskMind 0.10.1, network retries (round 10 step 5 problems)
 
 **What round 10 showed:** every revise that failed on the Tandy had finished on the PC (the library has two "Meadow

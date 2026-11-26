@@ -359,6 +359,13 @@ in 10.1 s on the 4090. NInfer answers as model `qwen3.8-27b`.
   - Lab pass 3 (final recipes): all 21 genres valid in 5-6 of 6 sketches; lead-only recognition low for waltz (17%,
     near lullaby), bossa 50%, adventure/cracktro/synthwave 67%. Blind quiz: `Labtext2midi\out\genre_lab\pass3\quiz\
     quiz.html` (63 clips); results pending. Ship = add names to `recipes.STYLES`, then restart the worker.
+  - **Shipped 2026-10-16: 19 styles** (all pass-3 recipes except lullaby and reggae; the user skipped the blind
+    quiz). `recipes.STYLES` = RECIPES minus those two. Worker restarted alone (port 8287; STOP-MINDSERVER.bat would
+    also stop NInfer). Each new style composed a short song (seed 7): 2-21 s to make, 2-20 KB, all in memory; lullaby
+    refused (400). MindServer gets styles + descriptions from the worker's `/health` (cached 60 s), so tool-mode chat
+    offers them without a restart. Tag mode: `music_chat.txt` has a `{styles}` list filled by `ChatEngine._system`;
+    `tools.music_request` labels any style (was the old three only); `music_spec.txt` mood fallback reworded.
+    Old prompts `helper\out\music_{chat,spec}.txt.bak-20261016`. TESTING.md round 10.2.
   - On the card 2026-10-15 (backups `..._before/after-deskmind-0100.img`): DESKMIND/SLIDES/README.TXT, MUSIC\LONGTEST.T3,
     DMTEST\MUSTEST.EXE + LONG/RASTER .T3/.SPK. TESTING.md round 10 (MindServer + worker need a restart first).
   - **Real TL/3 round 10 (2026-10-16):** steps 1-4 and 6 passed (MUSTEST incl. speaker, LONGTEST from disk during

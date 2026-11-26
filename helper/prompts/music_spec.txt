@@ -13,4 +13,4 @@ Read the request and answer with ONE JSON object and nothing else:
 - length: "short" (about a minute), "medium" (one to two minutes), "long" (two to three minutes), "extended" (about four minutes) or "epic" (five to eight minutes). Default "medium"; the long ones only when the user asks for a long song or one for a long slideshow.
 - title: a short song title (at most 5 words) that fits the request. No quotation marks inside it.
 
-Pick the style that best matches the request. If the user names a genre that is in the list, use it. Otherwise go by mood: happy, heroic or travelling music is adventure; scary, sad, night, caves or mystery is dungeon; fast, energetic, demo or "cool" is cracktro. Never invent other fields or styles.
+Pick the style that best matches the request. If the user names a genre that is in the list, use it. Otherwise go by the descriptions and the mood; when nothing fits better: happy, heroic or travelling music is adventure; scary, sad, night, caves or mystery is dungeon; fast, energetic, demo or "cool" is cracktro. Never invent other fields or styles.

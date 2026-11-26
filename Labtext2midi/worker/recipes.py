@@ -404,9 +404,10 @@ RECIPES = {
         gains=(0.8, 0.3, 0.6), cadence=[12, 7, 4, 0, 4, 7, 12, 12], instruments=(12, 11, 32)),
 }
 
-# The styles MindServer and Qwen may use.  New ones are added here only after genre_lab.py and a
-# blind listening test (DESKMIND-MUSIC-DESIGN.md); CANDIDATES lists every recipe for the lab.
-STYLES = STYLES_V1
+# The styles MindServer and Qwen may use; CANDIDATES lists every recipe for the lab.  2026-10-16: all
+# pass-3 genres shipped on the lab results (5-6 of 6 valid each) without the blind listening test, by the
+# user's choice; lullaby and reggae left out (lullaby sits next to waltz).
+STYLES = tuple(k for k in RECIPES if k not in ('lullaby', 'reggae'))
 CANDIDATES = tuple(RECIPES)
 
 

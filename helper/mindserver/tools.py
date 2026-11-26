@@ -90,7 +90,7 @@ def music_request(args: dict) -> str:
     """compose_music's arguments as the free-text request the music service takes."""
     desc = " ".join(str(args.get("description", "")).split())
     style = str(args.get("style", "")).lower()
-    if style in STYLES and style not in desc.lower():
+    if style.isalpha() and style not in desc.lower():          # any style the worker offers
         desc = f"{desc} ({style} style)" if desc else f"a {style} song"
     return desc
 

@@ -207,7 +207,9 @@ class ChatEngine:
         else:
             parts.append(load_prompt("draw_tags", mode))
             if music:
-                parts.append(load_prompt("music_chat"))
+                names, desc = self.music.styles() if self.music else ((), {})
+                parts.append(load_prompt("music_chat").replace(
+                    "{styles}", "\n".join(f"  {n}: {desc.get(n, n)}" for n in names)))
         return "\n\n".join(parts).replace("{date}", datetime.now().strftime("%A %d %B %Y"))
 
     def _drawn_prompt(self, d: dict) -> str:
