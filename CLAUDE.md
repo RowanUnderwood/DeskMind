@@ -455,6 +455,12 @@ in 10.1 s on the 4090. NInfer answers as model `qwen3.8-27b`.
     `DESKMIND\DESKMIND.EXE`, `README.TXT` and the new `HELP.TXT`; fsck, 7z t, 8.3 check, full extract-diff and the
     byte compare passed. MindServer on the PC must be restarted for the new endpoints (an old one makes the syncs skip
     "only here"/deletes, see the 404 rule).
+  - **Real TL/3 first chat sync: "0, 0, 0, 47 already the same, some failed".** The one failure was `LONG0001` (the
+    round-7 test chat): `/chats` listed it, but the chat routes only matched 8 hex digits, so `GET /chat/LONG0001` was
+    404 on every sync. Chat routes now take `_CID` (8 letters/digits). DOS unchanged; MindServer restart needed.
+  - **Real TL/3 round 11 (2026-11-26): all passed** after that fix (user report): latentexplore service, random pictures,
+    Chats tab + all three syncs, F1 Help. About free memory **127K**, the same after opening every Help page and closing
+    Help (no leak; the Help block is freed). The estimate was ~136K; the boot state behind the 127K wasn't reported.
 - **Missing chat pictures (2026-10-04, chat DF21D117 / picture C7B1069D).** The server had the picture; the Tandy's download after the
   reply failed and was ignored, leaving a grey thumbnail and "Could not show this picture". Cause of that one failure unknown (no log, possibly WiFi),
   but `net.cpp` chose local ports with an **unseeded `rand()`**, so every run reused the same port sequence; now `next_port()` starts at

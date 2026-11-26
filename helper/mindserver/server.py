@@ -626,6 +626,9 @@ ROUTES = {
 }
 
 _ID = r"([0-9A-Fa-f]{8})"
+# Chat IDs: 8 letters/digits.  New chats are hex, but the Tandy can hold others (the round-7 test chat
+# LONG0001), and /chats lists them, so every chat route must accept them or each sync fails on them.
+_CID = r"([0-9A-Za-z]{8})"
 PATTERN_ROUTES = [
     ("GET", re.compile(r"/job/(\d+)"), h_job),
     ("GET", re.compile(rf"/img/{_ID}"), h_img),
@@ -634,10 +637,10 @@ PATTERN_ROUTES = [
     ("POST", re.compile(rf"/img/{_ID}/del"), h_delete),
     ("GET", re.compile(r"/files/([A-Za-z0-9_\-]{1,8}\.[A-Za-z0-9]{1,3})"), h_files),
     ("POST", re.compile(rf"/img/{_ID}/upload"), h_upload),
-    ("GET", re.compile(rf"/chat/{_ID}"), h_chat_get),
-    ("POST", re.compile(rf"/chat/{_ID}/del"), h_chat_del),
-    ("POST", re.compile(rf"/chat/{_ID}/sync"), h_chat_sync),
-    ("POST", re.compile(rf"/chat/{_ID}/title"), h_chat_title),
+    ("GET", re.compile(rf"/chat/{_CID}"), h_chat_get),
+    ("POST", re.compile(rf"/chat/{_CID}/del"), h_chat_del),
+    ("POST", re.compile(rf"/chat/{_CID}/sync"), h_chat_sync),
+    ("POST", re.compile(rf"/chat/{_CID}/title"), h_chat_title),
     ("GET", re.compile(r"/music/job/(\d+)"), h_music_job),
     ("GET", re.compile(rf"/music/{_ID}"), h_music_get),
     ("GET", re.compile(rf"/music/{_ID}/wav"), h_music_wav),
