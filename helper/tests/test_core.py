@@ -624,6 +624,104 @@ def test_latent():
     print("latent ok")
 
 
+def test_random_job_and_cancel():
+    """Create > Random / Auto generation: a random job gets its prompt from latentexplore in the prepare
+    step; cancel skips a queued job and interrupts ComfyUI for a running one."""
+    import json
+    import queue
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from types import SimpleNamespace
+
+    from mindserver.chat import ChatEngine
+    from mindserver.comfy import ComfyClient, ComfyError
+    from mindserver.jobs import Job, JobQueue
+
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n)) if n else {}
+            seen.append(self.path)
+            if self.path == "/api/prompt":
+                out = {"seed": "1", "prompts": ["a lantern in fog"]}
+            elif self.path == "/api/rewrite":
+                out = {"text": "A brass lantern glowing in thick fog at night"}
+            elif self.path == "/prompt":
+                out = {"prompt_id": "p1"}
+            else:
+                out = {}
+            data = json.dumps(out).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            seen.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        # prepare step of a random job
+        job = Job(1, "", "640", random=True)
+        updates = []
+        fake = SimpleNamespace(jobs=SimpleNamespace(_update=lambda j, **kw: updates.append(kw)),
+                               config={"latent": {"url": url, "timeout": 5}})
+        ChatEngine._prepare_job(fake, job)
+        assert job.prompt == "A brass lantern glowing in thick fog at night", job.prompt
+        assert job.original_prompt == "a lantern in fog" and job.title.startswith("A brass lantern"), job
+        assert updates == [{"text": "inventing a random idea"}]
+
+        # cancel: a queued job is marked at once and the worker skips it; a running one only gets the flag
+        q = JobQueue.__new__(JobQueue)
+        q.jobs, q._q, q._cond, q.listeners = {}, queue.Queue(), threading.Condition(), []
+        a, b = Job(2, "x", "640"), Job(3, "y", "640", status="running")
+        q.cancel(a)
+        q.cancel(b)
+        assert a.status == "error" and a.error == "Cancelled" and a.line() == "E Cancelled"
+        assert b.cancelled and b.status == "running"
+        done = Job(4, "z", "640", status="done", image_id="ABCD1234")
+        q.cancel(done)
+        assert not done.cancelled and done.status == "done"
+
+        # ComfyClient.run stops a cancelled draw and interrupts ComfyUI
+        c = ComfyClient.__new__(ComfyClient)
+        c.url, c.client_id = url, "t"
+        seen.clear()
+        try:
+            c.run({}, cancelled=lambda: True, timeout=5)
+            assert False, "a cancelled run must raise"
+        except ComfyError as e:
+            assert str(e) == "Cancelled"
+        assert "/prompt" in seen and "/interrupt" in seen, seen
+    finally:
+        srv.shutdown()
+    print("random job + cancel ok")
+
+
+def test_close_windows_match():
+    """Shut down all closes only the launcher windows of our services, matched by the .bat path."""
+    from mindserver.services import pick_windows
+    bats = [r"H:\Ninfer Qwen\launch-ninfer.bat", r"H:\Dos Projects\X\run_comfy_image.bat"]
+    rows = [(1, r'cmd  /c call "H:\Ninfer Qwen\launch-ninfer.bat"'),
+            (2, r'cmd /c start "ComfyUI (4090)" cmd /c call "h:\dos projects\x\RUN_COMFY_IMAGE.BAT"'),
+            (3, r'"C:\WINDOWS\system32\cmd.exe" /C "C:\Program Files\AMD\AMDRSServ.exe"'),
+            (4, r'cmd /k cd /d "H:\Ninfer Qwen"'),                     # the user's own console there
+            (5, None)]
+    assert pick_windows(rows, bats) == [1, 2], pick_windows(rows, bats)
+    print("close windows ok")
+
+
 if __name__ == "__main__":
     test_tpi_roundtrip()
     test_pack_bits()
@@ -640,6 +738,8 @@ if __name__ == "__main__":
     test_tool_history()
     test_tool_reply()
     test_latent()
+    test_random_job_and_cancel()
+    test_close_windows_match()
     test_transcript()
     test_music_splitter()
     test_music_transcript()

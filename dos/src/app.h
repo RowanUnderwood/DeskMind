@@ -34,6 +34,7 @@ void app_pic_path( char *out, const char *id );
 int  app_have_pic( const char *id );
 int  app_twin_path( char *out, const char *id );   // the other mode's copy: 1 if it exists
 int  app_download_pic( const char *id );    // GET /img/<id> into PICS; 0 = ok
+int  app_download_pic_q( const char *id, int quiet );   // quiet: draws nothing (a slideshow is on screen)
 int  app_upload_pic( const char *id );      // POST /img/<id>/upload; 0 = ok
 int  app_view_pic( const char *id );        // full screen until a key or click; 0 = ok
 int  app_ping( void );                      // refresh app_server; 0 = MindServer answered

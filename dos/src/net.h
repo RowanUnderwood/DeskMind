@@ -39,6 +39,9 @@ int  http_read( char far *buf, unsigned max );
 // A last line without a newline is returned at close.
 int  http_line( char *line, unsigned max );
 void http_close( void );
+// Drop the connection without waiting: close() blocks until the server closes its side, which
+// for a job stream is when the job ends.  The socket finishes closing in the background (net_poll).
+void http_abort( void );
 
 // Download a GET response straight into a file (any size).  progress(bytes, total or -1)
 // is called as data arrives; returning non-zero from it cancels.  Returns bytes or an error.

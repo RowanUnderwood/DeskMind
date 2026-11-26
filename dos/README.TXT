@@ -1,4 +1,4 @@
-DESKMIND 0.11.0 - AI chat, pictures and music for the Tandy 1000 TL/3 (and CGA)
+DESKMIND 0.12.0 - AI chat, pictures and music for the Tandy 1000 TL/3 (and CGA)
 ===========================================================================
 
 DeskMind talks over the PicoMEM WiFi to MindServer on the PC, which runs
@@ -55,7 +55,14 @@ CHAT (F2)
 CREATE (F3)
   Describe a picture. Qwen can improve the prompt first (and let you edit
   it). Krea 2 draws it in about 10 seconds. Again = same prompt, new seed.
+  Random = latentexplore on the PC invents a prompt (shown in the lower box).
+  Click the picture on the right to view it.
   Pictures menu > Enhance rules = how Qwen improves prompts.
+
+AUTO GENERATION (Pictures menu)
+  How many (1-50) random pictures; each appears full screen with the
+  slideshow effect while the next is drawn. Space = next, P = pause,
+  Esc = stop (cancels the one being drawn). They go into the Gallery.
 
 GALLERY (F4)
   Grid or List; arrows, PgUp/PgDn or the scroll bar move. Enter views.

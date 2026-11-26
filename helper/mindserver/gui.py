@@ -27,7 +27,7 @@ from . import tpi
 from .comfy import ComfyClient, ComfyError, is_krea, list_unets, list_workflows
 from .config import HELPER_DIR, PROJECT_DIR, Config
 from .server import VERSION, MindServer
-from .services import ninfer_mismatch, ninfer_running
+from .services import close_windows, ninfer_mismatch, ninfer_running
 from .store import file_slug
 
 log = logging.getLogger("mindserver.gui")
@@ -221,19 +221,30 @@ class ServicesTab(QWidget):
 
     def shutdown(self):
         if QMessageBox.question(self, "Shut down all",
-                                "Stop NInfer, ComfyUI, the music worker and latentexplore and close MindServer?\n"
+                                "Stop NInfer, ComfyUI, the music worker and latentexplore, close their windows\n"
+                                "and close MindServer?\n"
                                 "The Tandy loses its connection until MindServer runs again.") \
                 != QMessageBox.StandardButton.Yes:
             return
         services = self.win.server.services
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
+            waits = []
             for key, name in NAMES.items():
                 if services.status.get(key) == "down":
                     log.info("%s is not running", name)
                 else:
                     log.info("stopping %s", name)
-                    services.stop(key)
+                    p = services.stop(key)
+                    if p is not None:
+                        waits.append(p)
+            for p in waits:                     # stop-ninfer.bat: let it finish before its launcher window goes
+                try:
+                    p.wait(timeout=60)
+                except Exception:
+                    pass
+            time.sleep(1)                       # the launchers reach their 'Press any key' prompts
+            close_windows(self.win.config)
         finally:
             QApplication.restoreOverrideCursor()
         self.win.close()                        # closeEvent stops the server; the app then exits

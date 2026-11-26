@@ -37,7 +37,7 @@ Tandy (boot W) --WiFi, HTTP port 8286--> MindServer (this PC)
 | `START-MINDSERVER.bat` | NInfer (Qwen), ComfyUI (Krea 2), the music worker (MIDI-GPT), latentexplore and MindServer, each in its own window |
 | `START-MINDSERVER.bat noqwen` | ComfyUI, the music worker and MindServer. Pictures and songs work, chat doesn't |
 | `START-MINDSERVER.bat server` | MindServer only (Dither Lab, tests) |
-| `STOP-MINDSERVER.bat` | Stops them all (it closes the latentexplore window too) |
+| `STOP-MINDSERVER.bat` | Stops them all and closes their windows (the ones left at "Press any key"; the latentexplore window too) |
 
 A service that already answers is not started twice.
 
@@ -65,7 +65,7 @@ Stopping it in MindServer closes its window.
 
 | Tab | What it's for |
 |---|---|
-| **Services** | Status lights for NInfer, ComfyUI, the music worker, latentexplore and MindServer, start/stop buttons, the Qwen model choice and the model running now, the log, and which Tandy is connected |
+| **Services** | Status lights for NInfer, ComfyUI, the music worker, latentexplore and MindServer, start/stop buttons, the Qwen model choice and the model running now, the log, and which Tandy is connected. **Shut down all** stops every service, closes their console windows (found by their launcher `.bat`, so your own consoles stay) and then MindServer |
 | **Generation** | Workflow dropdown (any ComfyUI API-format workflow in `helper\workflows\`: Krea 2 Turbo, Krea 2 fine V5), its settings (steps, picture size, LoRA; remembered per workflow) and a test generation. The chosen workflow is used for everything, including Create and chat drawings on the Tandy |
 | **Dither Lab** | Try dithering settings on any picture: the original beside the Tandy version at the right shape, plus a pixel zoom. Save the settings as the default |
 | **Gallery** | The pictures MindServer holds |
@@ -160,6 +160,9 @@ Everything also works with the mouse (CuteMouse must be loaded).
    contrast). With **Let me edit the improved prompt** ticked, you can change the rewrite before drawing.
 3. Krea 2 draws it (about 10 seconds). A progress bar shows each step, and the picture opens full screen.
 4. **Again** draws the same prompt with a new seed.
+5. **Random** is a surprise: latentexplore on the PC invents the whole prompt (its Random generator, then Auto-fix by
+   Qwen); the text you typed is not used. The invented prompt appears in the lower box, and **Again** draws it once more.
+6. Click the picture on the right to view it full screen.
 
 **Enhance rules** (Pictures menu) edits the instructions Qwen follows when it improves prompts. They are saved on MindServer.
 
@@ -176,6 +179,14 @@ Everything also works with the mouse (CuteMouse must be loaded).
   be uploaded, deleted or left alone. MindServer records each deletion (`deleted.tomb` in its picture, chat and music
   folders); deletions from before MindServer recorded them show up as "only on the Tandy" once.
 - **Slideshow** starts with the selected picture.
+
+### Auto generation (Pictures menu)
+
+Asks how many pictures (1-50), then makes that many random pictures, one after another (latentexplore invents each
+prompt, Krea 2 draws it). The first shows a progress bar; then each picture appears full screen with the slideshow
+effect (Settings) while the next one is drawn on the PC. Each stays up at least the slideshow delay. **Space** shows the
+next as soon as it is ready, **P** pauses, **Esc** or a click stops: the picture being drawn is cancelled on MindServer
+(ComfyUI is interrupted). All the pictures go into the Gallery. Needs latentexplore running on the PC.
 
 ### Music (F7)
 

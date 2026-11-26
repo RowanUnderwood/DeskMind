@@ -182,8 +182,16 @@ class ComfyClient:
             lora["strength"] = float(lora_strength)
         return wf, seed
 
-    def run(self, workflow: dict, progress=None, timeout: float = 600) -> Image.Image:
-        """Queue the workflow, report progress(fraction, text), return the image."""
+    def interrupt(self) -> None:
+        """Stop the prompt ComfyUI is running now (MindServer runs one job at a time, so it is ours)."""
+        try:
+            httpx.post(f"{self.url}/interrupt", timeout=5)
+        except httpx.HTTPError:
+            pass
+
+    def run(self, workflow: dict, progress=None, timeout: float = 600, cancelled=None) -> Image.Image:
+        """Queue the workflow, report progress(fraction, text), return the image.
+        cancelled(): when it returns True the prompt is interrupted and ComfyError("Cancelled") raised."""
         r = httpx.post(f"{self.url}/prompt", json={"prompt": workflow, "client_id": self.client_id}, timeout=30)
         if r.status_code != 200:
             raise ComfyError(f"ComfyUI rejected the workflow: {r.text[:300]}")
@@ -199,6 +207,11 @@ class ComfyClient:
 
         start = time.time()
         while time.time() - start < timeout:
+            if cancelled and cancelled():
+                self.interrupt()
+                if ws is not None:
+                    ws.close()
+                raise ComfyError("Cancelled")
             if ws is not None:
                 try:
                     msg = ws.recv()

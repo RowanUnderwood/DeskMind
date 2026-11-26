@@ -35,4 +35,14 @@ const char *slide_mem_note( void );
 const char *slide_fail_note( void );
 extern int slide_no_ems;
 
+// The pieces of slide_run, for a show whose pictures arrive one by one (Pictures > Auto generation).
+// The mode must be open; the buffer is in EMS or an exact DOS block (slide_fail_note says why not).
+unsigned char far *slide_buf_begin( void );
+void slide_buf_end( void );
+// Reads a picture into buf and shows it with an effect; title (may be 0) gets its title.  0 = ok
+int  slide_show_file( const char *path, unsigned char far *buf, int effect, char *title, unsigned tsize );
+void slide_title( const char *title, int n, int total, const char *extra );   // the strip at the bottom
+void slide_repair( const char *path );          // the strip's lines again from the picture file
+int  slide_input( void );                       // a key, 1 = a mouse click, or 0
+
 #endif

@@ -342,6 +342,15 @@ class ChatEngine:
         return text or prompt
 
     def _prepare_job(self, job) -> None:
+        if getattr(job, "random", False):
+            # Create > Random and Auto generation on the Tandy: latentexplore invents the whole prompt
+            self.jobs._update(job, text="inventing a random idea")
+            c = self.config["latent"]
+            prompt, raw = random_prompt(c["url"], "", float(c.get("timeout", 180)))
+            job.prompt, job.original_prompt = prompt, raw
+            job.title = make_title(prompt)
+            log.info("job %d random prompt: %s", job.id, prompt)
+            return
         if getattr(job, "enhance", False):
             self.jobs._update(job, text="enhancing prompt")
             job.prompt = self.enhance(job.original_prompt or job.prompt, mode=job.mode)

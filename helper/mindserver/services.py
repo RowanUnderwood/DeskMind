@@ -2,6 +2,7 @@
 
     python -m mindserver.services model   prints the configured NInfer model (for START-MINDSERVER.bat)
     python -m mindserver.services check   prints a warning if the running NInfer holds the other model
+    python -m mindserver.services closewin  closes the service launcher windows (STOP-MINDSERVER.bat)
 """
 
 from __future__ import annotations
@@ -86,6 +87,50 @@ def kill_port(port: int) -> None:
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+def launcher_bats(config: Config) -> list[str]:
+    """The .bat files whose console windows we open (START-MINDSERVER.bat and the Services tab)."""
+    return [b for b in (config["services"].get("ninfer_bat"), config["services"].get("comfy_bat"),
+                        config["music"].get("worker_bat"), config["latent"].get("bat")) if b]
+
+
+def pick_windows(rows: list[tuple[int, str]], bats: list[str]) -> list[int]:
+    """PIDs of the cmd.exe processes (rows of (pid, command line)) that run one of `bats`.
+    Matched by the launcher's full path in the command line, never by window title: a console
+    hosted by Windows Terminal has no title of its own, and the user's own consoles must stay."""
+    want = [os.path.normcase(os.path.normpath(b)) for b in bats]
+    out = []
+    for pid, cmd in rows:
+        c = os.path.normcase((cmd or "").replace("/", "\\"))
+        if any(w in c for w in want):
+            out.append(pid)
+    return out
+
+
+def close_windows(config: Config) -> int:
+    """Close the launcher windows left behind (they wait at 'Press any key' once their service has
+    stopped).  Kills each matching cmd.exe with its process tree; returns how many were closed."""
+    nw = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    ps = ("Get-CimInstance Win32_Process -Filter \"Name='cmd.exe'\" | "
+          "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                           timeout=30, creationflags=nw)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.warning("could not list the service windows: %s", e)
+        return 0
+    rows = []
+    for line in r.stdout.splitlines():
+        pid, _, cmd = line.partition("\t")
+        if pid.strip().isdigit():
+            rows.append((int(pid), cmd))
+    pids = pick_windows(rows, launcher_bats(config))
+    for pid in pids:
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=nw)
+    if pids:
+        log.info("closed %d service window%s", len(pids), "" if len(pids) == 1 else "s")
+    return len(pids)
+
+
 class Services:
     """Polls both services every few seconds; the server's /ping and the GUI read `status`."""
 
@@ -134,18 +179,20 @@ class Services:
             env["WIN_MODEL"] = model            # launch-ninfer.bat lets a caller preset it
         subprocess.Popen(["cmd", "/c", "start", title, "cmd", "/c", "call", bat], creationflags=NEW_CONSOLE, env=env)
 
-    def stop(self, name: str) -> None:
+    def stop(self, name: str) -> subprocess.Popen | None:
+        """Stops a service.  For NInfer it returns the running stop-ninfer.bat (Shut down all waits for it)."""
         if name == "latent":
             # No shutdown endpoint: ending the window's process tree also ends its Node backend.
             subprocess.run(["taskkill", "/IM", self.config["latent"]["exe_name"], "/T", "/F"], capture_output=True,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         elif name == "qwen":
-            subprocess.Popen(["cmd", "/c", "call", self.config["services"]["ninfer_stop_bat"]],
-                             creationflags=NEW_CONSOLE)
+            return subprocess.Popen(["cmd", "/c", "call", self.config["services"]["ninfer_stop_bat"]],
+                                    creationflags=NEW_CONSOLE)
         elif name == "music":
             kill_port(_port(self.config["music"]["url"]))
         else:
             kill_port(_port(self.config["comfy"]["url"]))
+        return None
 
 
 if __name__ == "__main__":
@@ -156,5 +203,8 @@ if __name__ == "__main__":
         msg = ninfer_mismatch(cfg)
         if msg:
             print("WARNING: " + msg)
+    elif sys.argv[1:] == ["closewin"]:
+        n = close_windows(cfg)
+        print(f"Closed {n} service window{'' if n == 1 else 's'}.")
     else:
         print(__doc__)

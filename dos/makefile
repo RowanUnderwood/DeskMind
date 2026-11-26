@@ -12,13 +12,13 @@ CFLAGS = -zq -bt=dos -ml -0 -s -oh -ok -ot -oa -ei -zp2 -zpw -ob -ol+ -oi+ &
 TCPOBJS = packet.obj arp.obj eth.obj ip.obj tcp.obj tcpsockm.obj udp.obj &
           utils.obj dns.obj timer.obj ipasm.obj trace.obj
 LIBOBJS = video.obj fonthi.obj mouse.obj sound.obj music.obj jukebox.obj sys.obj gui.obj cfg.obj tpi.obj slide.obj
-APPOBJS = app.obj scr_chat.obj scr_create.obj scr_gallery.obj scr_music.obj scr_help.obj deskmind.obj
+APPOBJS = app.obj gen.obj scr_chat.obj scr_create.obj scr_gallery.obj scr_music.obj scr_help.obj autogen.obj deskmind.obj
 
 # Header changes: .AUTODEPEND once missed a struct change in gui.h (stale guitest.obj,
 # garbage on screen), and listing headers as object dependencies stopped wmake from
 # noticing .cpp changes.  So: any header newer than hdrs.chk deletes all objects.
 HDRS = ..\src\video.h ..\src\mouse.h ..\src\sound.h ..\src\sys.h ..\src\gui.h &
-       ..\src\cfg.h ..\src\tpi.h ..\src\net.h ..\src\app.h ..\src\scr.h ..\src\slide.h ..\src\music.h ..\src\jukebox.h ..\src\dmtcp.cfg
+       ..\src\cfg.h ..\src\tpi.h ..\src\net.h ..\src\app.h ..\src\scr.h ..\src\slide.h ..\src\music.h ..\src\jukebox.h ..\src\gen.h ..\src\dmtcp.cfg
 
 LINK = wlink system dos option quiet option map option eliminate option stack=8192
 

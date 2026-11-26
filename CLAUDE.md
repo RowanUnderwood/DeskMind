@@ -461,6 +461,43 @@ in 10.1 s on the 4090. NInfer answers as model `qwen3.8-27b`.
   - **Real TL/3 round 11 (2026-11-26): all passed** after that fix (user report): latentexplore service, random pictures,
     Chats tab + all three syncs, F1 Help. About free memory **127K**, the same after opening every Help page and closing
     Help (no leak; the Help block is freed). The estimate was ~136K; the boot state behind the 127K wasn't reported.
+- **0.12.0 (2026-11-26): Create > Random, Pictures > Auto generation, clean Shut down all.**
+  - **MindServer:** `POST /gen?random=1` (no body; 503 + `E latentexplore isn't running...` when it's down) queues a
+    `Job(random=True)`; `ChatEngine._prepare_job` calls `latent.random_prompt(url, "")` and sets prompt/original/title.
+    The `/job?wait=1` stream sends `P <prompt>` once (CP437) when `job.prompt_ready`, and now repeats the status line every
+    5 s (heartbeat; Create's old client ignores repeats). `POST /job/<n>/cancel`: queued -> `E Cancelled` and the worker
+    skips it; running -> `job.cancelled`, checked after prepare and in `ComfyClient.run(cancelled=)`, which posts
+    ComfyUI `/interrupt`. Measured: random job ~12 s end to end, cancel answered in 2 ms.
+  - **Shut down all / STOP-MINDSERVER:** `services.close_windows()` lists `cmd.exe` processes (CIM) and `taskkill /T` the
+    ones whose command line holds one of our launcher bats (`launcher_bats`: ninfer, comfy, music worker, latent), never
+    by title (Windows Terminal consoles have none). Shut down all waits for stop-ninfer.bat first (`stop()` returns its
+    Popen). `python -m mindserver.services closewin`. Live: a fake launcher at `pause` closed, a decoy console kept.
+  - **DOS:** `gen.cpp`/`gen.h` = the Create progress box (moved, unchanged) + a non-blocking job follower
+    (`gen_submit`, `gen_poll` -> AGAIN/STATUS/PROMPT/DONE/FAIL, reconnects 3 times, `gen_stop`, `gen_cancel`; the P line
+    is read through a 1,100-byte stack buffer). Create: View became **Random** (`create_picture(2)`), a click on the
+    thumbnail views; Again after Random keeps the random prompt's title. `autogen.cpp`: count (1-50), first job in the
+    progress box, then `slide_buf_begin` + `jb_slides_begin`; each next job is submitted when a picture shows and followed
+    while it's up; switch when downloaded (`app_download_pic_q`, quiet: no status spinner over the picture) and the
+    slideshow delay passed; "next: n%" strip when it's late; Space/P/Esc/click; `gen_cancel` on Esc. `slide.cpp` exposes
+    `slide_buf_begin/end`, `slide_show_file`, `slide_title`, `slide_repair`, `slide_input` (`slide_run` uses them).
+  - **The Esc bug found in 86Box:** cancels reached MindServer only after the job finished (mTCP `close()` blocks, see
+    Known quirks). Fixed with `http_abort` + a second socket; rerun: both cancels within a second, ComfyUI interrupted.
+  - **Memory:** DGROUP 63,248 -> 62,608 (Create's static buffers moved to the stack); load image 244,336 -> 248,432:
+    expect ~123K at a W-boot start (0.11.0: 127K). The second socket costs ~210 bytes, and while a stream closes in the
+    background its 8K receive buffer stays allocated (far heap) for up to 15 s.
+  - Tests: `test_core` (`test_random_job_and_cancel`, `test_close_windows_match`); `tests/sync_server.py` now logs to
+    `out\sync_test\server.log`. 86Box `vm\shots\auto1_*` (Random, Auto x3, Esc), `auto3_*` (Esc after the fix).
+    Real TL/3: TESTING.md round 12.
+  - **On the card 2026-11-26** (backups `..\backup\D62_500M_2026-11-26_before/after-deskmind-0120.img`): only
+    `DESKMIND\DESKMIND.EXE`, `HELP.TXT` and `README.TXT` changed; fsck, 7z t, 8.3 check, full extract-diff and the byte
+    compare passed. MindServer must be restarted for `/gen?random=1` and `/job/<n>/cancel`.
+  - **Real TL/3 round 12 (2026-11-26): all passed** (user report): Random, thumbnail click, Again, Auto generation x3,
+    Esc mid-run, Chat + Sync afterwards, Shut down all closing the windows. About **123K** at the start (as estimated),
+    **104K** after the Auto generation runs with Esc. Likely a one-time far-heap growth, not yet proven: mTCP `malloc`s
+    an 8K receive buffer per connection and frees it at close, and after `http_abort` the closing socket still holds its
+    buffer while the next connection allocates another, so the heap grows and Watcom never returns it to DOS. Check that
+    a repeat run stays at 104K. The Esc'd job 28 had finished on the PC 1.2 s before the cancel came (a race: draws take
+    ~7 s), so the next Sync fetched it; the user is fine with that.
 - **Missing chat pictures (2026-10-04, chat DF21D117 / picture C7B1069D).** The server had the picture; the Tandy's download after the
   reply failed and was ignored, leaving a grey thumbnail and "Could not show this picture". Cause of that one failure unknown (no log, possibly WiFi),
   but `net.cpp` chose local ports with an **unseeded `rand()`**, so every run reused the same port sequence; now `next_port()` starts at
@@ -590,6 +627,11 @@ in 10.1 s on the 4090. NInfer answers as model `qwen3.8-27b`.
 
 ## Known quirks
 
+- **mTCP's `TcpSocket::close()` blocks until the server closes its side** (or `TCP_CLOSE_TIMEOUT`, 15 s). For a
+  stream the server keeps open (a `/job?wait=1` or chat stream) that means waiting for the job to end: an Esc that
+  closed the stream used to sit there until the picture was done, and a cancel arrived too late. Use `http_abort()`
+  (`closeNonblocking`, the socket finishes closing in `net_poll`); that needs `TCP_MAX_SOCKETS` 2 (`dmtcp.cfg`,
+  `Utils::initStack(TCP_MAX_SOCKETS, ...)`). Still only one request at a time.
 - **Interrupt handlers: compile with `-zu`.** Watcom's large model assumes SS = DGROUP and reaches static data through
   SS. Any function an interrupt handler calls runs on the interrupted program's stack, so it must be in a module compiled
   with `-zu` (see the `sound.obj` rule in `dos\makefile`). Check the EXE with capstone for `ss:[` in that code segment.

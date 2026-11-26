@@ -29,6 +29,7 @@ void gallery_draw( void );
 int  gallery_event( Event *e );
 void gallery_sync( void );
 void gallery_rescan( void );
+void autogen_run( void );                // Pictures > Auto generation (autogen.cpp)
 void gallery_slideshow( void );
 extern char gallery_ask_id[9];     // set when the user picks "Ask Qwen" (main switches to Chat)
 

@@ -69,7 +69,19 @@ messages (they stay saved) and goes on.
 # Create (F3)
 Describe a picture. Qwen can improve the prompt first (and let you edit
 it). Krea 2 draws it in about 10 seconds. Again = same prompt, new seed.
+Random = a surprise: latentexplore on the PC invents the whole prompt
+(your text above is not used). The lower box shows what it invented, and
+Again draws that once more with a new seed.
+Click the picture on the right to view it full screen.
 Pictures > Enhance rules = how Qwen improves prompts.
+
+# Auto generation (Pictures menu)
+Asks how many pictures (1-50), then makes that many random pictures.
+The first one shows a progress bar; then each picture appears full
+screen with the slideshow effect, while the next one is being drawn.
+Each stays up at least the slideshow delay (Settings). Space = next as
+soon as it is ready, P = pause, Esc or a click = stop (the picture being
+drawn is cancelled). All of them go into the Gallery.
 
 # Gallery (F4)
 Grid or List. Arrows, PgUp/PgDn or the scroll bar move; Enter views.

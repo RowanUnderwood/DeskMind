@@ -240,6 +240,49 @@ const char *slide_mem_note( void ) {
 
 const char *slide_fail_note( void ) { return s_fail; }
 
+unsigned char far *slide_buf_begin( void ) {
+  s_fail[0] = 0;
+  s_pal = s_bg = -1;
+  unsigned char far *buf = buf_alloc( );
+  if ( !buf ) {
+    unsigned k = ( buf_size( ) + 1023u ) / 1024u;
+    if ( s_emsFail ) sprintf( s_fail, "EMS error %02Xh, %uK free of %uK", s_emsFail, dos_free( ) / 64u, k );
+    else sprintf( s_fail, "%uK free of %uK", dos_free( ) / 64u, k );
+  }
+  return buf;
+}
+
+void slide_buf_end( void ) { buf_free( ); }
+
+// The picture in buf onto the screen with an effect (FX_RANDOM: one of the moving ones)
+static void present( unsigned char far *buf, const TpiHeader *h, int effect ) {
+  if ( vid_is_cga( ) ) {
+    // CGA: each picture has its own mode and palette.  A new mode starts blank (the BIOS
+    // clears it); a new palette in the same mode would recolour the old picture, so blank first.
+    if ( tpi_vmode( h ) != vid_mode ) tpi_set_mode( h );
+    else if ( h->mode == 3 && ( h->cga_pal != s_pal || h->cga_color != s_bg ) ) {
+      for ( int y = 0; y < LINES; y++ ) _fmemset( vid_line_ptr( y ), 0, PITCH );
+      vid_cga_palette( h->cga_pal, h->cga_color );
+    }
+    s_pal = h->cga_pal; s_bg = h->cga_color;
+  }
+  int fx = effect;
+  if ( fx == FX_RANDOM ) fx = FX_WIPE_RIGHT + rand( ) % ( FX_COUNT - FX_WIPE_RIGHT );
+  slide_transition( fx, buf );
+}
+
+int slide_show_file( const char *path, unsigned char far *buf, int effect, char *title, unsigned tsize ) {
+  TpiHeader h;
+  if ( tpi_image( path, buf, &h ) ) return 1;
+  present( buf, &h, effect );
+  if ( title ) str_copy( title, h.title[0] ? h.title : "(untitled)", tsize );
+  return 0;
+}
+
+void slide_title( const char *title, int n, int total, const char *extra ) { title_strip( title, n, total, extra ); }
+void slide_repair( const char *path ) { tpi_lines_to_screen( path, LINES - 11, 11 ); }
+int  slide_input( void ) { return input( ); }
+
 int slide_run( int count, int start, slide_path_fn pathOf, void *ctx, SlideOpts *o ) {
   o->begun = 0;
   s_fail[0] = 0;
@@ -247,14 +290,8 @@ int slide_run( int count, int start, slide_path_fn pathOf, void *ctx, SlideOpts 
   s_pal = s_bg = -1;
   int *order = (int *)malloc( sizeof( int ) * count );
   if ( !order ) { strcpy( s_fail, "no memory for the play order" ); return 0; }
-  unsigned char far *buf = buf_alloc( );
-  if ( !buf ) {
-    unsigned k = ( buf_size( ) + 1023u ) / 1024u;
-    if ( s_emsFail ) sprintf( s_fail, "EMS error %02Xh, %uK free of %uK", s_emsFail, dos_free( ) / 64u, k );
-    else sprintf( s_fail, "%uK free of %uK", dos_free( ) / 64u, k );
-    free( order );
-    return 0;
-  }
+  unsigned char far *buf = slide_buf_begin( );
+  if ( !buf ) { free( order ); return 0; }
   // The music starts now, so its song buffer can't take the memory the pictures need
   if ( o->begin ) o->begun = o->begin( );
   slide_make_order( order, count, start, o->shuffle );
@@ -280,19 +317,7 @@ int slide_run( int count, int start, slide_path_fn pathOf, void *ctx, SlideOpts 
       loaded = pos;
     }
     fails = 0;
-    if ( vid_is_cga( ) ) {
-      // CGA: each picture has its own mode and palette.  A new mode starts blank (the BIOS
-      // clears it); a new palette in the same mode would recolour the old picture, so blank first.
-      if ( tpi_vmode( &h ) != vid_mode ) tpi_set_mode( &h );
-      else if ( h.mode == 3 && ( h.cga_pal != s_pal || h.cga_color != s_bg ) ) {
-        for ( int y = 0; y < LINES; y++ ) _fmemset( vid_line_ptr( y ), 0, PITCH );
-        vid_cga_palette( h.cga_pal, h.cga_color );
-      }
-      s_pal = h.cga_pal; s_bg = h.cga_color;
-    }
-    int fx = o->effect;
-    if ( fx == FX_RANDOM ) fx = FX_WIPE_RIGHT + rand( ) % ( FX_COUNT - FX_WIPE_RIGHT );
-    slide_transition( fx, buf );
+    present( buf, &h, o->effect );
     strcpy( curPath, path );
     shown++;
     char title[40];

@@ -30,7 +30,7 @@
 
 enum { M_ABOUT = 300, M_SETTINGS, M_EXIT, M_HELP,
        M_CHAT, M_CHAT_NEW, M_CHAT_OPEN, M_CHAT_ATTACH, M_CHAT_SYNC,
-       M_CREATE, M_RULES, M_GALLERY, M_SYNC, M_SLIDES,
+       M_CREATE, M_RULES, M_GALLERY, M_SYNC, M_SLIDES, M_AUTOGEN,
        M_MUSIC, M_MUSIC_RANDOM, M_MUSIC_STOP, M_MUSIC_SYNC, M_MUSIC_COMPOSE };
 
 static const MenuItem dmItems[]   = { { "Help           F1", M_HELP }, { "About DeskMind...", M_ABOUT },
@@ -40,11 +40,11 @@ static const MenuItem chatItems[] = { { "Chat           F2", M_CHAT }, { "New ch
                                       { "-", 0 }, { "Sync from server", M_CHAT_SYNC } };
 static const MenuItem picItems[]  = { { "Create         F3", M_CREATE }, { "Enhance rules...", M_RULES },
                                       { "-", 0 }, { "Gallery        F4", M_GALLERY }, { "Sync from server", M_SYNC },
-                                      { "Slideshow      F6", M_SLIDES } };
+                                      { "Slideshow      F6", M_SLIDES }, { "Auto generation...", M_AUTOGEN } };
 static const MenuItem musItems[]  = { { "Music          F7", M_MUSIC }, { "Play random songs", M_MUSIC_RANDOM },
                                       { "Stop music     F8", M_MUSIC_STOP }, { "-", 0 },
                                       { "Compose a song...", M_MUSIC_COMPOSE }, { "Sync from server", M_MUSIC_SYNC } };
-static const Menu s_menus[] = { { "DeskMind", dmItems, 5 }, { "Chat", chatItems, 6 }, { "Pictures", picItems, 6 },
+static const Menu s_menus[] = { { "DeskMind", dmItems, 5 }, { "Chat", chatItems, 6 }, { "Pictures", picItems, 7 },
                                 { "Music", musItems, 6 } };
 
 const Menu *main_menus( int *n ) { *n = 4; return s_menus; }
@@ -135,7 +135,7 @@ static void sound_check( void ) {
     struct dostime_t t;
     _dos_getdate( &d );
     _dos_gettime( &t );
-    fprintf( f, "\n=== F9 step %d   %04u-%02u-%02u %02u:%02u:%02u   DeskMind 0.11.0 ===\n",
+    fprintf( f, "\n=== F9 step %d   %04u-%02u-%02u %02u:%02u:%02u   DeskMind 0.12.0 ===\n",
              s_f9Step, d.year, d.month, d.day, t.hour, t.minute, t.second );
     snd_diag( f );
     fclose( f );
@@ -165,6 +165,7 @@ static int run_command( int id ) {
     case M_GALLERY:     go( SCR_GALLERY ); break;
     case M_SYNC:        go( SCR_GALLERY ); gallery_sync( ); break;
     case M_SLIDES:      go( SCR_GALLERY ); gallery_slideshow( ); break;
+    case M_AUTOGEN:     go( SCR_GALLERY ); autogen_run( ); break;
     case M_MUSIC:       go( SCR_MUSIC ); break;
     case M_MUSIC_RANDOM: play_random( ); break;
     case M_MUSIC_STOP:  jb_stop( ); app_menu_status( ); if ( s_screen == SCR_MUSIC ) music_draw( ); else app_status( "Music stopped." ); break;
@@ -203,7 +204,7 @@ int main( int argc, char *argv[] ) {
   str_copy( net_token, cfg.token, sizeof( net_token ) );
   snd_enabled = cfg.sound;
 
-  printf( cfg_cga ? "DeskMind 0.11.0 (CGA)\n" : "DeskMind 0.11.0\n" );
+  printf( cfg_cga ? "DeskMind 0.12.0 (CGA)\n" : "DeskMind 0.12.0\n" );
   if ( !noNet ) {
     printf( "Starting the network...\n" );
     app_net = ( net_init( ) == 0 );

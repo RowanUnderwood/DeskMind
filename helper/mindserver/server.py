@@ -188,7 +188,17 @@ def _text_body(h: Handler) -> str:
 
 
 def h_gen(h: Handler):
-    """POST /gen[?mode=640&seed=N&title=..]  body = prompt.  Answers 'J <job>'."""
+    """POST /gen[?mode=640&seed=N&title=..]  body = prompt.  Answers 'J <job>'.
+    ?random=1: no prompt needed; latentexplore invents it (Random + Auto-fix) when the job starts,
+    and the /job stream sends it as 'P <prompt>'."""
+    q = h._query()
+    if q.get("random") == "1":
+        if not h.app.chat.latent_available():
+            h.send_text("E latentexplore isn't running on the MindServer PC.\n", 503)
+            return
+        job = h.app.jobs.submit("", _mode(h), int(q.get("seed", -1)), None, random=True)
+        h.send_text(f"J {job.id}\n")
+        return
     prompt = _text_body(h)
     if not prompt:
         h.send_text("E Empty prompt\n", 400)
@@ -333,16 +343,37 @@ def h_job(h: Handler, job_id: str):
         return
     h.start_stream()
     line = job.line()
+    sent_prompt = False
+
+    def prompt_line():
+        # A random job's prompt (DeskMind 0.12 shows it); before the result line, once
+        nonlocal sent_prompt
+        if job.random and job.prompt_ready and job.prompt and not sent_prompt:
+            h.stream_line("P " + TX.to_cp437(job.prompt))
+            sent_prompt = True
+
+    prompt_line()
     h.stream_line(line)
     deadline = time.time() + 15 * 60
     while job.status not in ("done", "error") and time.time() < deadline:
         new = h.app.jobs.wait_change(job, line, timeout=5.0)
+        prompt_line()
         if new != line:
             line = new
-            h.stream_line(line)
+        h.stream_line(line)                     # changed, or the same again after 5 s: a heartbeat
     if job.status not in ("done", "error"):
         h.stream_line("E Timed out")
     h.stream_line("D")
+
+
+def h_job_cancel(h: Handler, job_id: str):
+    """POST /job/<n>/cancel: a queued job is dropped, a drawing one is interrupted (Auto generation's Esc)."""
+    job = h.app.jobs.get(int(job_id))
+    if job is None:
+        h.send_text("E No such job\n", 404)
+        return
+    h.app.jobs.cancel(job)
+    h.send_text("OK\n")
 
 
 def _get_id(h: Handler, id_: str) -> str | None:
@@ -631,6 +662,7 @@ _ID = r"([0-9A-Fa-f]{8})"
 _CID = r"([0-9A-Za-z]{8})"
 PATTERN_ROUTES = [
     ("GET", re.compile(r"/job/(\d+)"), h_job),
+    ("POST", re.compile(r"/job/(\d+)/cancel"), h_job_cancel),
     ("GET", re.compile(rf"/img/{_ID}"), h_img),
     ("GET", re.compile(rf"/img/{_ID}/thumb"), h_thumb),
     ("POST", re.compile(rf"/img/{_ID}/title"), h_title),

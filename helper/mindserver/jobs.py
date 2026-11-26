@@ -25,6 +25,9 @@ class Job:
     title: str | None = None
     original_prompt: str = ""
     enhance: bool = False           # rewrite the prompt with Qwen before generating
+    random: bool = False            # latentexplore invents the prompt first (prepare); the stream then sends 'P <prompt>'
+    cancelled: bool = False         # POST /job/<n>/cancel: skipped if queued, interrupted if drawing
+    prompt_ready: bool = False      # the final prompt is known (always, except a random job before its prepare step)
     status: str = "queued"          # queued | running | done | error
     progress: float = 0.0           # 0..1
     text: str = "waiting"
@@ -57,9 +60,11 @@ class JobQueue:
     # ------------------------------------------------------------ API
 
     def submit(self, prompt: str, mode: str | None = None, seed: int = -1,
-               title: str | None = None, original_prompt: str = "", enhance: bool = False) -> Job:
+               title: str | None = None, original_prompt: str = "", enhance: bool = False,
+               random: bool = False) -> Job:
         job = Job(next(self._ids), prompt.strip(), mode or self.config["dither"]["mode"], seed, title,
-                  original_prompt or prompt.strip(), enhance)
+                  original_prompt or prompt.strip(), enhance, random)
+        job.prompt_ready = not random
         self.jobs[job.id] = job
         self._q.put(job)
         self._notify(job)
@@ -68,6 +73,15 @@ class JobQueue:
 
     def get(self, job_id: int) -> Job | None:
         return self.jobs.get(job_id)
+
+    def cancel(self, job: Job) -> None:
+        """A queued job is skipped; a running one stops at its next step (ComfyUI is interrupted)."""
+        if job.status in ("done", "error"):
+            return
+        job.cancelled = True
+        log.info("job %d cancelled (%s)", job.id, job.status)
+        if job.status == "queued":
+            self._update(job, status="error", error="Cancelled", finished=time.time())
 
     def wait_change(self, job: Job, last_line: str, timeout: float = 1.0) -> str:
         """Block until the job's status line differs from `last_line` (or timeout)."""
@@ -94,17 +108,27 @@ class JobQueue:
     def _worker(self) -> None:
         while True:
             job = self._q.get()
+            if job.cancelled:
+                continue                        # cancelled while queued: already marked
             try:
                 self._run(job)
             except Exception as e:
-                log.exception("job %d failed", job.id)
-                self._update(job, status="error", error=str(e)[:150], finished=time.time())
+                if job.cancelled:
+                    log.info("job %d stopped: cancelled", job.id)
+                    self._update(job, status="error", error="Cancelled", finished=time.time())
+                else:
+                    log.exception("job %d failed", job.id)
+                    self._update(job, status="error", error=str(e)[:150], finished=time.time())
 
     def _run(self, job: Job) -> None:
         cfg = self.config
         self._update(job, status="running", text="starting")
         if self.prepare:
             self.prepare(job)
+        job.prompt_ready = True
+        self._notify(job)
+        if job.cancelled:
+            raise RuntimeError("Cancelled")
         c = cfg["comfy"]
         p = cfg.comfy_profile()
         client = ComfyClient(c["url"], c["workflow"])
@@ -127,7 +151,7 @@ class JobQueue:
                 self._update(job, text=text)
 
         self._update(job, text="generating")
-        image = client.run(wf, progress=progress)
+        image = client.run(wf, progress=progress, cancelled=lambda: job.cancelled)
         self._update(job, progress=0.92, text="dithering")
         settings = cfg.dither_settings()
         settings.mode = job.mode

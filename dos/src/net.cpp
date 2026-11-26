@@ -107,7 +107,7 @@ int net_init( void ) {
     return NET_ERROR;
   }
   if ( net_verbose ) { printf( "  starting the TCP/IP stack (packet driver int 0x%02X)...\n", Utils::getPacketInt( ) ); fflush( stdout ); }
-  if ( Utils::initStack( 1, TCP_SOCKET_RING_SIZE, break_handler, break_handler ) ) {
+  if ( Utils::initStack( TCP_MAX_SOCKETS, TCP_SOCKET_RING_SIZE, break_handler, break_handler ) ) {
     set_err( "No packet driver found. Boot with W for WiFi." );
     return NET_ERROR;
   }
@@ -115,9 +115,24 @@ int net_init( void ) {
   return 0;
 }
 
+// A socket left closing by http_abort: back on the free list once it is closed (or mTCP gives up
+// after TCP_CLOSE_TIMEOUT).  wait = 1 blocks until then.
+static TcpSocket *s_closing = 0;
+
+static void reap_closing( int wait ) {
+  while ( s_closing ) {
+    if ( s_closing->isCloseDone( ) ) { TcpSocketMgr::freeSocket( s_closing ); s_closing = 0; return; }
+    if ( !wait ) return;
+    PACKET_PROCESS_SINGLE;
+    Arp::driveArp( );
+    Tcp::drivePackets( );
+  }
+}
+
 void net_done( void ) {
   if ( !s_up ) return;
   if ( s_sock ) http_close( );
+  reap_closing( 1 );
   Utils::endStack( );
   s_up = 0;
 }
@@ -131,6 +146,7 @@ void net_poll( void ) {
   PACKET_PROCESS_MULT( 5 );
   Arp::driveArp( );
   Tcp::drivePackets( );
+  reap_closing( 0 );
   if ( net_wait_hook ) net_wait_hook( );
 }
 
@@ -201,6 +217,7 @@ static int tcp_connect( const char *host, IpAddr_t addr, unsigned port ) {
   int tries = 0, refused = 0;
   for ( ;; ) {
     s_sock = TcpSocketMgr::getSocket( );
+    if ( !s_sock && s_closing ) { reap_closing( 1 ); s_sock = TcpSocketMgr::getSocket( ); }
     if ( !s_sock ) { fail( "No free socket", 0 ); return NET_ERROR; }
     if ( s_sock->setRecvBuffer( RECV_BUFFER ) ) {
       TcpSocketMgr::freeSocket( s_sock ); s_sock = 0;
@@ -406,6 +423,15 @@ void http_close( void ) {
   if ( net_event_hook ) net_event_hook( 0 );
   s_sock->close( );
   TcpSocketMgr::freeSocket( s_sock );
+  s_sock = 0;
+}
+
+void http_abort( void ) {
+  if ( !s_sock ) return;
+  if ( net_event_hook ) net_event_hook( 0 );
+  reap_closing( 1 );                     // at most one closing in the background (two sockets)
+  s_sock->closeNonblocking( );
+  s_closing = s_sock;
   s_sock = 0;
 }
 

@@ -88,7 +88,12 @@ static int dl_progress( unsigned long done, long total ) {
   return kbd_get( ) == K_ESC;
 }
 
-int app_download_pic( const char *id ) {
+// During a slideshow nothing may draw on the screen (no status-line spinner)
+static int dl_quiet( unsigned long, long ) { return 0; }
+
+int app_download_pic( const char *id ) { return app_download_pic_q( id, 0 ); }
+
+int app_download_pic_q( const char *id, int quiet ) {
   if ( !app_net ) return 1;
   char file[80], path[40];
   app_pic_path( file, id );
@@ -96,7 +101,7 @@ int app_download_pic( const char *id ) {
   int st = 0;
   snd_settle( );
   snd_log( SL_DISK_BEGIN, SD_DOWNLOAD );
-  long n = http_get_file( cfg.server, cfg.port, path, file, dl_progress, &st );
+  long n = http_get_file( cfg.server, cfg.port, path, file, quiet ? dl_quiet : dl_progress, &st );
   snd_log( SL_DISK_END, SD_DOWNLOAD );
   return n < 0 ? 1 : 0;
 }
@@ -322,7 +327,7 @@ void app_about( void ) {
   r.h.ah = 0x48; r.w.bx = 0xFFFF; intdos( &r, &r );
   char ip[20] = "-";
   if ( app_net ) net_my_ip( ip );
-  sprintf( t, "DeskMind 0.11.0 for the Tandy 1000 TL/3 and CGA PCs%s. Chat with Qwen, draw with Krea 2 and "
+  sprintf( t, "DeskMind 0.12.0 for the Tandy 1000 TL/3 and CGA PCs%s. Chat with Qwen, draw with Krea 2 and "
               "compose with MIDI-GPT through MindServer at %s:%u. This %s: %s. Free memory %uK, EMS %dK, "
               "slideshow %s. Built with Open Watcom and mTCP (GPLv3). "
               "Limits: the newest 500 pictures, 100 chats and 150 songs; a chat holds about 40,000 "

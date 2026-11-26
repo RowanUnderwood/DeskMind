@@ -1,5 +1,30 @@
 # Tests on the real Tandy 1000 TL/3
 
+## Round 12: DeskMind 0.12.0 - Create > Random, Pictures > Auto generation, clean Shut down all
+
+**New:** a **Random** button on the Create screen (replaces View; click the picture to view it); **Pictures > Auto
+generation** (N random pictures as a live slideshow); MindServer's **Shut down all** and `STOP-MINDSERVER.bat` close the
+service windows left at "Press any key". DeskMind now uses two mTCP sockets: leaving a picture job (Esc) no longer waits
+for the picture to finish.
+**First on the PC:** close MindServer and run START-MINDSERVER.bat (latentexplore must be running).
+Checked in 86Box SL/2 (`vm\shots\auto1_*`, `auto3_*`) against a private MindServer with the real latentexplore and
+ComfyUI: Random (prompt in the lower box, picture full screen), Auto generation of 3 to the end (transitions, "next: n%"
+strip), Esc in the first-picture box and mid-show (MindServer log: cancel within a second, ComfyUI interrupted). Not
+checked there: memory on the TL/3, real WiFi timing, the mouse (the VM ran without one).
+
+1. **W boot**, `DESKMIND`, DeskMind > **About**: note the free memory (0.11.0 showed 127K; about 4K less expected).
+2. **F3 Create > Random.** "Inventing a random picture...", the invented prompt in the lower box, then the picture
+   full screen. Back on Create: click the thumbnail on the right: does it open the picture? Then **Again**: the same
+   prompt, a different picture?
+3. **Pictures > Auto generation**, 3. Progress box for the first, then full screen; each picture stays at least the
+   slideshow delay, switches with an effect, and the next appears without you doing anything. When the next isn't ready,
+   the strip at the bottom says "next: n%". After the third: back to the Gallery with all three in it.
+4. Auto generation again, 5, and press **Esc** while a picture is being drawn: it should stop at once ("stopped with
+   Esc"). On the PC, the log in the Services tab shows "job N cancelled". About: free memory back to step 1's value?
+5. A quick Chat message and a Gallery Sync afterwards (the network change): both fine?
+6. **On the PC**, at the end of the day: Services > **Shut down all**. All service windows (NInfer, ComfyUI, music
+   worker) should close by themselves, and your other consoles stay. Or STOP-MINDSERVER.bat: same.
+
 ## Round 11: DeskMind 0.11.0 - Help (F1), Sync from server with deletes, random pictures
 
 **New:** F1 Help (pages Start, Chat, Pictures, Music, Settings from `C:\DESKMIND\HELP.TXT`); Chat menu > Sync from

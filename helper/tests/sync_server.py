@@ -85,6 +85,9 @@ def main():
         check()
         return
     seed()
+    import logging
+    logging.basicConfig(level=logging.INFO, filename=os.path.join(ROOT, "server.log"),
+                        format="%(asctime)s %(levelname)s %(name)s %(message)s")
     from mindserver.server import MindServer
     cfg = Config()
     cfg.path = os.path.join(HELPER_DIR, "out", "settings_test.json")
