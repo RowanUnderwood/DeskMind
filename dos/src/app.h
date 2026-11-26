@@ -17,9 +17,10 @@ struct ServerState {
 extern ServerState app_server;
 
 // Screens
-enum { SCR_CHAT, SCR_CREATE, SCR_GALLERY, SCR_MUSIC };
+enum { SCR_CHAT, SCR_CREATE, SCR_GALLERY, SCR_MUSIC, SCR_HELP };
 // Commands a screen can return to the main loop
-enum { CMD_NONE = 0, CMD_GOTO_CHAT = 1, CMD_GOTO_CREATE, CMD_GOTO_GALLERY, CMD_QUIT, CMD_GOTO_MUSIC };
+enum { CMD_NONE = 0, CMD_GOTO_CHAT = 1, CMD_GOTO_CREATE, CMD_GOTO_GALLERY, CMD_QUIT, CMD_GOTO_MUSIC,
+       CMD_BACK };                       // CMD_BACK: Help closed, back to the screen before it
 
 // Work area used by the screens (inside menu bar and status bar)
 #define SCR_X  0
@@ -48,5 +49,30 @@ extern void ( *app_redraw_fn )( void );
 
 // Pick a picture (list with thumbnail); returns 1 and fills id9, or 0
 int  app_pick_picture( const char *title, char *id9 );
+
+// ---------------------------------------------------------------- sync (pictures, songs, chats)
+// MindServer lists what it has (/list, /music/list, /chats) and what was deleted there
+// (/deleted?kind=img|music|chat).  A Sync then downloads what is missing here, deletes here what
+// was deleted there, and offers to upload or delete what is only here.
+
+#define APP_CANCELLED  ( -50 )                // Esc during a list request
+#define APP_NO_MEMORY  ( -51 )
+
+// GET path and call fn(ctx, line) for each body line (non-zero stops).  Esc cancels.
+// Returns the HTTP status (200 ...), APP_CANCELLED or a NET_* error.
+int  app_get_lines( const char *path, int ( *fn )( void *ctx, char *line ), void *ctx );
+const char *app_sync_error( int st );          // a sentence for a failed list request
+
+// A set of 8-character IDs (upper case) in an exact DOS block: freed after a sync, never kept
+// by the far heap.  full = the list did not fit or is unknown (then nothing is judged "only here").
+struct IdSet { unsigned seg, n, max; int full; };
+int  ids_init( IdSet *s, unsigned max );       // 0 = ok
+void ids_add( IdSet *s, const char *id );
+void ids_sort( IdSet *s );
+int  ids_has( const IdSet *s, const char *id );
+void ids_free( IdSet *s );
+// /deleted?kind=<kind> into a sorted set.  An older MindServer without it answers 404: then the
+// set is empty and full (unknown), and 200 is returned.
+int  app_fetch_deleted( IdSet *s, const char *kind );
 
 #endif

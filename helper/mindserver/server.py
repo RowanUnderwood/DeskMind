@@ -239,10 +239,39 @@ def h_chat_del(h: Handler, id_: str):
     h.send_text("OK\n")
 
 
+def h_chat_title(h: Handler, id_: str):
+    """POST /chat/<id>/title  body = new title (the Tandy picks it up on its next chat sync)."""
+    chats = h.app.chat.chats
+    if not chats.exists(id_):
+        h.send_text(f"E No chat {id_.upper()}\n", 404)
+        return
+    title = " ".join(_text_body(h).split())[:60]
+    if not title:
+        h.send_text("E Empty title\n", 400)
+        return
+    chat = chats.load(id_)
+    chat["title"] = title
+    chats.save(chat)
+    h.send_text(f"OK {TX.to_cp437(title)}\n")
+
+
+def h_deleted(h: Handler):
+    """GET /deleted?kind=img|chat|music: IDs deleted on this server, newest first, one per line.
+    DeskMind's Sync deletes these here and uploads what neither list knows (new on the Tandy)."""
+    kind = h._query().get("kind", "")
+    stores = {"img": h.app.store, "chat": h.app.chat.chats, "music": h.app.music.store}
+    if kind not in stores:
+        h.send_text("E kind must be img, chat or music\n", 400)
+        return
+    ids = stores[kind].deleted.ids()
+    h.send_text("".join(f"{i}\n" for i in ids))
+
+
 def h_chat_sync(h: Handler, id_: str):
     """POST /chat/<id>/sync  body = transcript (the Tandy's copy wins)."""
     chats = h.app.chat.chats
     chat = chats.from_transcript(id_, _text_body(h))
+    chat = chats.merge_upload(chats.load(id_) if chats.exists(id_) else None, chat)
     chats.save(chat)
     h.send_text(f"OK {len(chat['messages'])}\n")
 
@@ -589,6 +618,7 @@ ROUTES = {
     ("GET", "/list"): h_list,
     ("POST", "/chat"): h_chat,
     ("GET", "/chats"): h_chats,
+    ("GET", "/deleted"): h_deleted,
     ("POST", "/enhance"): h_enhance,
     ("POST", "/music/gen"): h_music_gen,
     ("GET", "/music/list"): h_music_list,
@@ -607,6 +637,7 @@ PATTERN_ROUTES = [
     ("GET", re.compile(rf"/chat/{_ID}"), h_chat_get),
     ("POST", re.compile(rf"/chat/{_ID}/del"), h_chat_del),
     ("POST", re.compile(rf"/chat/{_ID}/sync"), h_chat_sync),
+    ("POST", re.compile(rf"/chat/{_ID}/title"), h_chat_title),
     ("GET", re.compile(r"/music/job/(\d+)"), h_music_job),
     ("GET", re.compile(rf"/music/{_ID}"), h_music_get),
     ("GET", re.compile(rf"/music/{_ID}/wav"), h_music_wav),

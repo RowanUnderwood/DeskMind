@@ -307,51 +307,114 @@ static int sync_progress( unsigned long done, long total ) {
   return kbd_get( ) == K_ESC;
 }
 
+// What the picture list says, while it streams in: every ID goes into the server set, and the
+// ones missing here (newest first, as many as fit) into want.
+typedef char Id9[9];
+struct GSync { IdSet *srv; Id9 *want; int nwant, room, have, skipped; };
+
+static int g_list_line( void *ctx, char *line ) {
+  GSync *g = (GSync *)ctx;
+  if ( strlen( line ) < 8 ) return 0;
+  char id[9];
+  memcpy( id, line, 8 ); id[8] = 0;
+  ids_add( g->srv, id );
+  if ( app_have_pic( id ) ) g->have++;
+  else if ( g->nwant < g->room ) str_copy( g->want[ g->nwant++ ], id, 9 );
+  else g->skipped++;
+  return 0;
+}
+
+// Delete a picture here, and its copy in the other mode's folder.  0 = ok
+static int remove_pic( const char *id ) {
+  char path[80], twin[80];
+  app_pic_path( path, id );
+  snd_settle( );
+  snd_log( SL_DISK_BEGIN, SD_DELETE );
+  int bad = remove( path );
+  if ( app_twin_path( twin, id ) ) remove( twin );
+  snd_log( SL_DISK_END, SD_DELETE );
+  return bad;
+}
+
+// Sync from server: download what is new on MindServer, delete here what was deleted there, and
+// offer to upload (or delete) pictures that are only here.  Asks before deleting or uploading.
 void gallery_sync( void ) {
   if ( !app_need_net( "Sync" ) ) return;
-  // Read the list line by line (any length), note the pictures missing here, then fetch them
-  // after the list is closed (one connection at a time).  Stops when the gallery would be full.
   int room = MAX_PICS - s_total;
-  if ( room <= 0 ) {
-    msg_box( "Sync", "The gallery is full (500 pictures).  Delete some pictures first.", "OK" );
+  if ( room < 0 ) room = 0;
+  IdSet srv, del;
+  del.seg = 0;
+  GSync g;
+  g.srv = &srv; g.nwant = g.have = g.skipped = 0; g.room = room;
+  g.want = (Id9 *)malloc( sizeof( Id9 ) * ( room ? room : 1 ) );
+  if ( !g.want || ids_init( &srv, 2000 ) ) {
+    if ( g.want ) free( g.want );
+    msg_box( "Sync", "Not enough memory.", "OK" );
     return;
   }
-  typedef char Id9[9];
-  Id9 *want = (Id9 *)malloc( sizeof( Id9 ) * room );
-  if ( !want ) { msg_box( "Sync", "Not enough memory.", "OK" ); return; }
   busy_begin( "Sync from MindServer", "Asking for the picture list..." );
-  int nwant = 0, have = 0, skipped = 0, st, cancelled = 0;
-  if ( http_open( cfg.server, cfg.port, "GET", "/list", 0, 0, 0 ) ) st = NET_ERROR;
-  else while ( ( st = http_headers( ) ) == NET_AGAIN ) if ( kbd_get( ) == K_ESC ) { cancelled = 1; break; }
+  int st = app_get_lines( "/list", g_list_line, &g );
   if ( st == 200 ) {
-    static char line[ 120 ];
-    for ( ;; ) {
-      int rc = http_line( line, sizeof( line ) );
-      if ( rc == NET_AGAIN ) { if ( kbd_get( ) == K_ESC ) { cancelled = 1; break; } continue; }
-      if ( rc != 1 ) { if ( rc != NET_DONE ) st = rc; break; }
-      if ( strlen( line ) < 8 ) continue;
-      char id[9];
-      memcpy( id, line, 8 ); id[8] = 0;
-      if ( app_have_pic( id ) ) have++;
-      else if ( nwant < room ) str_copy( want[ nwant++ ], id, 9 );
-      else skipped++;
+    ids_sort( &srv );
+    busy_text( "Asking what was deleted on MindServer..." );
+    st = app_fetch_deleted( &del, "img" );
+  }
+  busy_end( );
+  if ( st != 200 ) {
+    ids_free( &srv ); ids_free( &del ); free( g.want );
+    if ( st == APP_CANCELLED ) app_status( "Sync cancelled." );
+    else msg_box( "Sync", app_sync_error( st ), "OK" );
+    return;
+  }
+  // Pictures here: deleted on MindServer, or only here (neither listed nor deleted there)
+  int known = !srv.full && !del.full, nDel = 0, nOnly = 0;
+  for ( int i = 0; i < s_n; i++ ) {
+    if ( ids_has( &del, s_p[i].id ) ) nDel++;
+    else if ( known && !ids_has( &srv, s_p[i].id ) ) nOnly++;
+  }
+  char q[300];
+  int only = 0;                             // 1 = upload, 2 = delete here, else leave them
+  if ( nOnly ) {
+    sprintf( q, "%d picture%s on this %s %s not on MindServer and not deleted there (deletions from "
+                "before this version were not recorded).  Upload = send %s to MindServer.  "
+                "Delete here = remove %s from this %s.",
+             nOnly, nOnly == 1 ? "" : "s", app_pc( ), nOnly == 1 ? "is" : "are",
+             nOnly == 1 ? "it" : "them", nOnly == 1 ? "it" : "them", app_pc( ) );
+    only = msg_box( "Sync pictures", q, "Upload|Delete here|Leave" );
+  }
+  int delOk = 0;
+  if ( nDel ) {
+    sprintf( q, "%d picture%s on this %s %s deleted on MindServer.  Delete %s here too?",
+             nDel, nDel == 1 ? "" : "s", app_pc( ), nDel == 1 ? "was" : "were", nDel == 1 ? "it" : "them" );
+    delOk = msg_box( "Sync pictures", q, "Delete|Keep" ) == 1;
+  }
+  busy_begin( "Sync from MindServer", "Working..." );
+  int sent = 0, removed = 0, failed = 0, got = 0;
+  for ( int i = 0; i < s_n; i++ ) {
+    const char *id = s_p[i].id;
+    char msg[60];
+    if ( ids_has( &del, id ) ) {
+      if ( !delOk ) continue;
+      if ( remove_pic( id ) ) failed++; else removed++;
+    }
+    else if ( only && known && !ids_has( &srv, id ) ) {
+      if ( only == 1 ) {
+        sprintf( msg, "Sending %s to MindServer...", id );
+        busy_text( msg );
+        if ( app_upload_pic( id ) ) failed++; else sent++;
+      }
+      else if ( only == 2 ) { if ( remove_pic( id ) ) failed++; else removed++; }
     }
   }
-  http_close( );
-  if ( cancelled || st != 200 ) {
-    busy_end( ); free( want );
-    if ( cancelled ) app_status( "Sync cancelled." );
-    else msg_box( "Sync", st > 0 ? "MindServer refused the list." : net_error( ), "OK" );
-    return;
-  }
-  int got = 0, failed = 0;
-  for ( int i = 0; i < nwant; i++ ) {
+  ids_free( &srv );
+  ids_free( &del );
+  for ( int i = 0; i < g.nwant; i++ ) {
     char msg[60];
-    sprintf( msg, "Picture %d of %d: %s", i + 1, nwant, want[i] );
+    sprintf( msg, "Picture %d of %d: %s", i + 1, g.nwant, g.want[i] );
     busy_text( msg );
     char file[80], path[40];
-    app_pic_path( file, want[i] );
-    sprintf( path, "/img/%s%s", want[i], cfg_cga ? "?mode=cga" : "" );
+    app_pic_path( file, g.want[i] );
+    sprintf( path, "/img/%s%s", g.want[i], cfg_cga ? "?mode=cga" : "" );
     int s2;
     snd_log( SL_DISK_BEGIN, SD_DOWNLOAD );
     long rc = http_get_file( cfg.server, cfg.port, path, file, sync_progress, &s2 );
@@ -362,16 +425,17 @@ void gallery_sync( void ) {
     }
     else got++;
   }
-  free( want );
+  free( g.want );
   busy_end( );
   gallery_rescan( );
   gallery_draw( );
   // After the folder scan, not before: the real TL/3 once held the chime's last note through it
   if ( got ) snd_play( SND_IMAGE );
-  if ( skipped )
-    app_status( "Sync: %d new.  Gallery full (500): %d not fetched, delete some and sync again.", got, skipped );
+  if ( g.skipped )
+    app_status( "Sync: %d new, %d sent, %d deleted.  Gallery full (500): %d not fetched.", got, sent, removed, g.skipped );
   else
-    app_status( "Sync: %d new, %d already here%s", got, have, failed ? ", some failed" : "" );
+    app_status( "Sync: %d new, %d sent, %d deleted, %d already here%s", got, sent, removed, g.have,
+                failed ? ", some failed" : "" );
 }
 
 // ---------------------------------------------------------------- slideshow

@@ -1,5 +1,27 @@
 # Tests on the real Tandy 1000 TL/3
 
+## Round 11: DeskMind 0.11.0 - Help (F1), Sync from server with deletes, random pictures
+
+**New:** F1 Help (pages Start, Chat, Pictures, Music, Settings from `C:\DESKMIND\HELP.TXT`); Chat menu > Sync from
+server; Pictures and Music Sync now also delete what was deleted on MindServer (after asking) and offer to upload or
+delete what is only on the Tandy; chat "random picture" via latentexplore; MindServer's new Chats tab.
+**First on the PC:** close MindServer and run START-MINDSERVER.bat (it also starts latentexplore now and leaves
+running services alone). Checked in 86Box SL/2 (`vm\shots\sync1_*`, `sync2_*`): Help pages and scrolling; all three
+syncs against a seeded test server (download, upload, delete, renamed chat, bundled song kept); a second sync
+changed nothing. Not checked there: memory on the TL/3, real WiFi timing.
+
+1. **W boot**, `DESKMIND`, DeskMind menu > **About**: note the free memory. Press **F1** on the Chat screen (Chat
+   page), PgDn/scroll bar, click each page button, Close. About again: same free memory as before Help?
+2. F1 from the Gallery (Pictures page) and the Music screen (Music page). Esc closes Help.
+3. **Pictures > Sync from server.** The first time it may say some pictures are "only on this Tandy" (pictures deleted
+   on the PC before this version): choose Upload, Delete here or Leave as you like. Note the result line.
+4. **Chat > Sync from server**: same idea for chats. In MindServer's **Chats** tab, rename a chat, delete another;
+   sync again: renamed title in Chats, the deleted one gone (after the question)?
+5. **Music > Sync**: songs deleted or replaced on the PC go (after the question); Raster Rush and LONGTEST stay.
+6. Chat: "surprise me with a random picture", then "a random picture of a castle". Status "Inventing a random
+   picture...", then drawing; does the second one show a castle?
+7. Sync each screen a second time: it should say nothing new, nothing deleted.
+
 ## Round 10.2: 19 music styles (no Tandy changes)
 
 **New:** blues, jazz, country, classical, waltz, techno, chiptune, rock, march, jig, ragtime, bossa, synthwave, surf,

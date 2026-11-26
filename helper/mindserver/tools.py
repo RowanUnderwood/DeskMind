@@ -1,6 +1,9 @@
 """The chat's tools for Qwen (OpenAI function calling) and how past replies are replayed to it.
 
     draw_picture(prompt)                  a picture, drawn after the reply (chat._draw)
+    random_picture(theme)                 a surprise picture: latentexplore invents the prompt (latent.py),
+                                          then it is drawn like draw_picture (chat._random); only while
+                                          latentexplore is up
     compose_music(description, style, length, sketches)   a song (or two 8-bar sketches to choose from),
                                           composed after the reply (chat._music); music=1 clients only
     revise_music(song, regenerate, drums, drum_pattern, tempo, key, length)   a new revision of a song
@@ -22,6 +25,7 @@ from __future__ import annotations
 import json
 
 DRAW, MUSIC, SEARCH, READ = "draw_picture", "compose_music", "web_search", "read_page"
+RANDOM = "random_picture"
 REVISE, KEEP, UNDO = "revise_music", "keep_sketch", "undo_music"
 MUSIC_TOOLS = (MUSIC, REVISE, KEEP, UNDO)
 SEARCH_TOOLS = (SEARCH, READ)
@@ -35,7 +39,8 @@ def _fn(name: str, description: str, props: dict, required: list[str]) -> dict:
         "type": "object", "properties": props, "required": required}}}
 
 
-def schemas(music: bool = False, search: bool = False, mode: str | None = None, styles=None) -> list[dict]:
+def schemas(music: bool = False, search: bool = False, mode: str | None = None, styles=None,
+            random: bool = False) -> list[dict]:
     """styles: (names, descriptions) of the music styles the composer offers (MusicService.styles)."""
     screen = ("on CGA in 4 colours or black and white" if mode == "cga" else "in 16 colours at 640x200")
     out = [_fn(DRAW, f"Draw a picture with the image generator. It appears in the chat a few seconds after "
@@ -43,6 +48,13 @@ def schemas(music: bool = False, search: bool = False, mode: str | None = None, 
                {"prompt": {"type": "string", "description": "English, 1 to 3 concrete sentences: subject, "
                            "setting, style and colours. Words to appear in the picture go in quotes."}},
                ["prompt"])]
+    if random:
+        out.append(_fn(RANDOM, "Draw a surprise picture whose idea is invented by a random prompt generator. "
+                               "Only when the user asks for a random, surprise or 'anything you like' picture. "
+                               f"It appears in the chat after your reply, shown {screen} with dithering.",
+                       {"theme": {"type": "string", "description": "Optional: a subject the user named to build "
+                                  "the random picture around (e.g. 'a fox'). Leave empty for a fully random one."}},
+                       []))
     if music:
         names, desc = styles or (STYLES, {})
         out.append(_fn(MUSIC, "Compose a new song for the Tandy's 3-voice sound chip. It appears in the chat as a "
@@ -132,7 +144,10 @@ def replay(text: str, drawn: list[dict], music: list[dict], searches: list[dict]
         out += [result_msg(c["id"], s.get("summary") or "(result not kept)") for c, s in zip(calls, searches)]
     calls, results = [], []
     for d in drawn:
-        calls.append({"id": f"h{n}", "name": DRAW, "args": {"prompt": drawn_prompt(d)}})
+        if d.get("tool") == RANDOM:
+            calls.append({"id": f"h{n}", "name": RANDOM, "args": {"theme": d["theme"]} if d.get("theme") else {}})
+        else:
+            calls.append({"id": f"h{n}", "name": DRAW, "args": {"prompt": drawn_prompt(d)}})
         results.append(drawn_result(d.get("title", "")))
         n += 1
     for s in music:

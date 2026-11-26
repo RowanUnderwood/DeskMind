@@ -8,6 +8,9 @@ Reply stream (one line each, CP437):
     E <message>      error              D   done
 
 Transcript format (GET /chat/<id>, POST /chat/<id>/sync, and DeskMind's local .TCH files):
+    !T <title>       (optional, first line) the chat's title, so a rename reaches the Tandy; without
+                     it the title is the start of the first user message.  DeskMind before 0.11
+                     ignores it (lines before the first message are skipped).
     >U               a user message starts; the following lines are its text
     >A               an assistant message starts
     !P <image id>    (inside a user message) the user attached this picture
@@ -21,9 +24,11 @@ reply stream can carry
 Qwen asks for pictures, songs and web searches with tool calls (tools.py; setting qwen.tools).  A web
 search adds a status line while it runs:
     S searching <query>
+and a random picture (random_picture: latentexplore invents the prompt, latent.py) one before drawing:
+    S randomizing
 With qwen.tools off, or if NInfer rejects tools, Qwen writes <draw>/<music> tags instead (text.DrawSplitter,
-which also stays on in tool mode as a safety net).  System prompt = system_chat + (tools_chat [+ search_chat]
-[+ music_tools]) or (draw_tags [+ music_chat]).
+which also stays on in tool mode as a safety net).  System prompt = system_chat + (tools_chat [+ random_chat]
+[+ search_chat] [+ music_tools]) or (draw_tags [+ music_chat]).
 """
 
 from __future__ import annotations
@@ -41,9 +46,10 @@ from . import dither as D
 from . import text as TX
 from . import tools as TL
 from .config import DATA_DIR, HELPER_DIR, Config
+from .latent import LatentError, random_prompt
 from .qwen import QwenClient, QwenError, image_part
 from .search import SearchError, WebSearch
-from .store import Store, make_title
+from .store import Store, Tombstones, make_title
 
 log = logging.getLogger("mindserver.chat")
 
@@ -56,7 +62,7 @@ PROMPTS = {"chat": "system_chat.txt", "enhance": "enhance.txt", "vision": "visio
            # How Qwen draws/composes/searches: tool calls, or the older <draw>/<music> tags
            "tools_chat": "tools_chat.txt", "tools_chat_cga": "tools_chat_cga.txt", "search_chat": "search_chat.txt",
            "music_tools": "music_tools.txt", "draw_tags": "draw_tags.txt", "draw_tags_cga": "draw_tags_cga.txt",
-           "music_speaker": "music_speaker.txt"}
+           "music_speaker": "music_speaker.txt", "random_chat": "random_chat.txt"}
 HISTORY_CHARS = 24000          # how much earlier conversation is sent along
 OLD_DRAW_NOTE = re.compile(r"\[You drew picture [0-9A-Za-z]{1,12}:[^\]]*\]", re.IGNORECASE)
 
@@ -83,6 +89,7 @@ class ChatStore:
         self.folder = folder
         os.makedirs(folder, exist_ok=True)
         self.lock = threading.Lock()
+        self.deleted = Tombstones(folder)
 
     def path(self, id_: str) -> str:
         return os.path.join(self.folder, f"{id_.upper()}.json")
@@ -110,8 +117,11 @@ class ChatStore:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(chat, f, indent=1)
             os.replace(tmp, self.path(chat["id"]))
+        self.deleted.discard(chat["id"])
 
     def delete(self, id_: str) -> None:
+        if self.exists(id_):
+            self.deleted.add(id_)
         with self.lock:
             try:
                 os.remove(self.path(id_))
@@ -134,7 +144,8 @@ class ChatStore:
 
     @staticmethod
     def to_transcript(chat: dict) -> str:
-        lines = []
+        title = " ".join(TX.to_cp437(chat.get("title", "")).split())
+        lines = [f"!T {title}"] if title else []
         for m in chat["messages"]:
             lines.append(">U" if m["role"] == "user" else ">A")
             if m.get("image"):
@@ -150,12 +161,14 @@ class ChatStore:
     def from_transcript(id_: str, text: str) -> dict:
         now = datetime.now().isoformat(timespec="seconds")
         chat = {"id": id_.upper(), "title": "", "created": now, "updated": now, "messages": []}
-        cur = None
+        cur, title = None, ""
         for line in text.replace("\r\n", "\n").split("\n"):
             if line in (">U", ">A"):
                 cur = {"role": "user" if line == ">U" else "assistant", "text": ""}
                 chat["messages"].append(cur)
             elif cur is None:
+                if line.startswith("!T ") and not title:
+                    title = " ".join(line[3:].split())[:60]
                 continue
             elif line.startswith("!P "):
                 cur["image"] = line[3:].strip()[:8].upper()
@@ -170,8 +183,31 @@ class ChatStore:
         for m in chat["messages"]:
             m["text"] = m["text"].rstrip("\n")
         first = next((m["text"] for m in chat["messages"] if m["role"] == "user"), "")
-        chat["title"] = make_title(first) or "Chat"
+        chat["title"] = title or make_title(first) or "Chat"
+        chat["titled"] = bool(title)            # popped by merge_upload; says whether the title was sent
         return chat
+
+    @staticmethod
+    def merge_upload(old: dict | None, new: dict) -> dict:
+        """A transcript the Tandy uploaded (its copy wins), merged with what only the server keeps.
+
+        Messages that match the server's (same role, same text as CP437) keep the server's version,
+        with its drawing prompts, search results and music details, which the transcript format
+        drops.  Without a !T line the server's title stays (an older DeskMind can't send it)."""
+        titled = new.pop("titled", False)
+        if not old:
+            return new
+        msgs = []
+        for i, m in enumerate(new["messages"]):
+            o = old["messages"][i] if i < len(old["messages"]) else None
+            same = o is not None and o["role"] == m["role"] and \
+                " ".join(TX.to_cp437(o.get("text", "")).split()) == " ".join(m.get("text", "").split())
+            msgs.append(o if same else m)
+        new["messages"] = msgs
+        new["created"] = old.get("created", new["created"])
+        if not titled:
+            new["title"] = old.get("title") or new["title"]
+        return new
 
 
 # ====================================================================== engine
@@ -194,10 +230,12 @@ class ChatEngine:
     # ------------------------------------------------------------ helpers
 
     def _system(self, mode: str | None = None, tools: bool = False, music: bool = False,
-                search: bool = False, speaker: bool = False) -> str:
+                search: bool = False, speaker: bool = False, random: bool = False) -> str:
         parts = [load_prompt("chat", mode)]
         if tools:
             parts.append(load_prompt("tools_chat", mode))
+            if random:
+                parts.append(load_prompt("random_chat"))
             if search:
                 parts.append(load_prompt("search_chat"))
             if music:
@@ -344,8 +382,9 @@ class ChatEngine:
                 mode: str | None, music: bool, tools: bool, speaker: bool = False) -> dict:
         """One reply, with tool calls (`tools`) or with tags."""
         search = tools and self.search.available()
+        random = tools and self.latent_available()
         # One system message only: Qwen chat templates (ThinkingCap's at least) reject a later one
-        system = self._system(mode, tools, music, search, speaker)
+        system = self._system(mode, tools, music, search, speaker, random)
         styles = self.music.styles() if music else None
         msgs = [{"role": "system", "content": system}] + self._history(chat, tools)
         # The picture in view: the one attached now, or else the most recent one in this chat
@@ -371,12 +410,12 @@ class ChatEngine:
 
         splitter, tt = TX.DrawSplitter(), TX.TandyText()
         visible_raw, finish, last_alive = [], "stop", 0.0
-        draws, songs, searches = [], [], []
+        draws, songs, searches, randoms = [], [], [], []
         max_rounds = int(self.config["search"].get("max_rounds", 3))
         rnd = 0
         try:
             while True:
-                schema = TL.schemas(music, search and rnd < max_rounds, mode, styles) if tools else None
+                schema = TL.schemas(music, search and rnd < max_rounds, mode, styles, random) if tools else None
                 calls, said = [], []
                 try:
                     for kind, t in self.qwen.stream(msgs, effort, tools=schema):
@@ -405,6 +444,8 @@ class ChatEngine:
                         draws.append(" ".join(str(a["prompt"]).split()))
                     elif c["name"] in TL.MUSIC_TOOLS and music:
                         songs.append((c["name"], a))
+                    elif c["name"] == TL.RANDOM and random:
+                        randoms.append(" ".join(str(a.get("theme") or "").split()))
                 if not search or rnd >= max_rounds or not any(
                         c["name"] in TL.SEARCH_TOOLS and c["args"] is not None for c in calls):
                     break
@@ -430,7 +471,7 @@ class ChatEngine:
         draws += splitter.prompts                    # tags still count in tool mode
         songs += [(TL.MUSIC, {"description": m}) for m in splitter.music]
         answer = TX.clean("".join(visible_raw))
-        if not answer and not draws and not songs:
+        if not answer and not draws and not songs and not randoms:
             emit("E The answer was empty" + (" (cut off: raise max tokens)" if finish == "length" else ""))
         amsg = {"role": "assistant", "text": answer}
         if searches:
@@ -438,8 +479,10 @@ class ChatEngine:
         chat["messages"].append(amsg)
         self.chats.save(chat)
 
-        if draws:
+        if draws:                                    # one picture per reply: an explicit drawing wins
             self._draw(chat, amsg, draws[0], emit, enhance_draw, mode)
+        elif randoms:
+            self._random(chat, amsg, randoms[0], emit, mode)
         if songs and music:
             for name, args in songs[:2]:                 # e.g. keep a sketch, then a new drum pattern
                 self._music(chat, amsg, name, args, emit)
@@ -451,7 +494,7 @@ class ChatEngine:
         (with a shortened result, for later turns); a picture or song asked for in the same round is only
         acknowledged here and made after the reply, like any other."""
         name, a = call["name"], call["args"] or {}
-        if name == TL.DRAW:
+        if name in (TL.DRAW, TL.RANDOM):
             return "The picture will be drawn when your reply is finished; it then appears in the chat."
         if name in TL.MUSIC_TOOLS:
             return ("This will be done when your reply is finished; the song then appears in the chat."
@@ -540,8 +583,32 @@ class ChatEngine:
             return f"Undone: the song is back to its earlier version ({job.change})."
         return f"Revised: {job.change}. The new version {titles} replaced the old one in the chat."
 
+    def latent_available(self) -> bool:
+        """random_picture is offered while latentexplore answers (and the setting allows it)."""
+        c = self.config["latent"]
+        if not c.get("tool", True):
+            return False
+        from .services import check_latent
+        return check_latent(c["url"]) == "up"
+
+    def _random(self, chat: dict, amsg: dict, theme: str, emit, mode: str | None = None) -> None:
+        """random_picture: latentexplore invents the prompt (Random + Auto-fix), then it is drawn as is."""
+        emit("S randomizing")
+        c = self.config["latent"]
+        try:
+            prompt, raw = random_prompt(c["url"], theme, float(c.get("timeout", 180)))
+        except LatentError as e:
+            log.warning("random picture: %s", e)
+            emit(f"E Random picture failed: {e}")
+            return
+        log.info("random picture%s: %s", f" ({theme})" if theme else "", prompt)
+        extra = {"tool": TL.RANDOM, "random": raw}
+        if theme:
+            extra["theme"] = theme
+        self._draw(chat, amsg, prompt, emit, False, mode, extra)
+
     def _draw(self, chat: dict, amsg: dict, prompt: str, emit, enhance: bool | None,
-              mode: str | None = None) -> None:
+              mode: str | None = None, extra: dict | None = None) -> None:
         if enhance is None:
             enhance = bool(self.config["qwen"].get("draw_enhance", False))
         job = self.jobs.submit(prompt, mode, title=make_title(prompt), enhance=enhance)
@@ -558,7 +625,8 @@ class ChatEngine:
                     shown = pct
         if job.status == "done":
             emit(f"I {job.image_id} {job.title}".rstrip())
-            amsg.setdefault("drawn", []).append({"id": job.image_id, "title": job.title, "prompt": job.prompt})
+            amsg.setdefault("drawn", []).append({"id": job.image_id, "title": job.title, "prompt": job.prompt,
+                                                 **(extra or {})})
             self.chats.save(chat)
         else:
             emit(f"E Drawing failed: {job.error or 'timed out'}")

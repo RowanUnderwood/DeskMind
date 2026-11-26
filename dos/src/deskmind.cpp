@@ -28,27 +28,29 @@
 #include "music.h"
 #include "jukebox.h"
 
-enum { M_ABOUT = 300, M_SETTINGS, M_EXIT,
-       M_CHAT, M_CHAT_NEW, M_CHAT_OPEN, M_CHAT_ATTACH,
+enum { M_ABOUT = 300, M_SETTINGS, M_EXIT, M_HELP,
+       M_CHAT, M_CHAT_NEW, M_CHAT_OPEN, M_CHAT_ATTACH, M_CHAT_SYNC,
        M_CREATE, M_RULES, M_GALLERY, M_SYNC, M_SLIDES,
        M_MUSIC, M_MUSIC_RANDOM, M_MUSIC_STOP, M_MUSIC_SYNC, M_MUSIC_COMPOSE };
 
-static const MenuItem dmItems[]   = { { "About DeskMind...", M_ABOUT }, { "Settings...    F5", M_SETTINGS },
-                                      { "-", 0 }, { "Exit", M_EXIT } };
+static const MenuItem dmItems[]   = { { "Help           F1", M_HELP }, { "About DeskMind...", M_ABOUT },
+                                      { "Settings...    F5", M_SETTINGS }, { "-", 0 }, { "Exit", M_EXIT } };
 static const MenuItem chatItems[] = { { "Chat           F2", M_CHAT }, { "New chat", M_CHAT_NEW },
-                                      { "Open chat...", M_CHAT_OPEN }, { "Attach picture...", M_CHAT_ATTACH } };
+                                      { "Open chat...", M_CHAT_OPEN }, { "Attach picture...", M_CHAT_ATTACH },
+                                      { "-", 0 }, { "Sync from server", M_CHAT_SYNC } };
 static const MenuItem picItems[]  = { { "Create         F3", M_CREATE }, { "Enhance rules...", M_RULES },
                                       { "-", 0 }, { "Gallery        F4", M_GALLERY }, { "Sync from server", M_SYNC },
                                       { "Slideshow      F6", M_SLIDES } };
 static const MenuItem musItems[]  = { { "Music          F7", M_MUSIC }, { "Play random songs", M_MUSIC_RANDOM },
                                       { "Stop music     F8", M_MUSIC_STOP }, { "-", 0 },
                                       { "Compose a song...", M_MUSIC_COMPOSE }, { "Sync from server", M_MUSIC_SYNC } };
-static const Menu s_menus[] = { { "DeskMind", dmItems, 4 }, { "Chat", chatItems, 4 }, { "Pictures", picItems, 6 },
+static const Menu s_menus[] = { { "DeskMind", dmItems, 5 }, { "Chat", chatItems, 6 }, { "Pictures", picItems, 6 },
                                 { "Music", musItems, 6 } };
 
 const Menu *main_menus( int *n ) { *n = 4; return s_menus; }
 
 static int s_screen = -1;
+static int s_prev = SCR_CHAT;            // the screen Help returns to
 
 static void draw_screen( void ) {
   switch ( s_screen ) {
@@ -56,6 +58,7 @@ static void draw_screen( void ) {
     case SCR_CREATE:  create_draw( ); break;
     case SCR_GALLERY: gallery_draw( ); break;
     case SCR_MUSIC:   music_draw( ); break;
+    case SCR_HELP:    help_draw( ); break;
   }
 }
 
@@ -69,8 +72,19 @@ static void redraw_all( void ) {
 
 static void go( int scr ) {
   if ( scr == s_screen ) return;
+  if ( s_screen == SCR_HELP ) help_close( );    // its memory goes back to DOS
   s_screen = scr;
   draw_screen( );
+}
+
+// F1 / DeskMind > Help: the page for the screen in use
+static void show_help( void ) {
+  if ( s_screen == SCR_HELP ) return;
+  int page = s_screen == SCR_CHAT ? HELP_CHAT : s_screen == SCR_MUSIC ? HELP_MUSIC :
+             s_screen == SCR_GALLERY || s_screen == SCR_CREATE ? HELP_PICTURES : HELP_START;
+  if ( help_open( page ) ) return;
+  s_prev = s_screen;
+  go( SCR_HELP );
 }
 
 static unsigned long s_lastPing = 0;
@@ -121,7 +135,7 @@ static void sound_check( void ) {
     struct dostime_t t;
     _dos_getdate( &d );
     _dos_gettime( &t );
-    fprintf( f, "\n=== F9 step %d   %04u-%02u-%02u %02u:%02u:%02u   DeskMind 0.10.1 ===\n",
+    fprintf( f, "\n=== F9 step %d   %04u-%02u-%02u %02u:%02u:%02u   DeskMind 0.11.0 ===\n",
              s_f9Step, d.year, d.month, d.day, t.hour, t.minute, t.second );
     snd_diag( f );
     fclose( f );
@@ -137,6 +151,7 @@ static void sound_check( void ) {
 
 static int run_command( int id ) {
   switch ( id ) {
+    case M_HELP:        show_help( ); break;
     case M_ABOUT:       app_about( ); break;
     case M_SETTINGS:    app_settings( ); break;
     case M_EXIT:        return msg_box( "Exit", "Leave DeskMind?", "Yes|No" ) == 1;
@@ -144,6 +159,7 @@ static int run_command( int id ) {
     case M_CHAT_NEW:    go( SCR_CHAT ); chat_new( ); break;
     case M_CHAT_OPEN:   go( SCR_CHAT ); chat_open( ); break;
     case M_CHAT_ATTACH: go( SCR_CHAT ); chat_pick_attach( ); break;
+    case M_CHAT_SYNC:   go( SCR_CHAT ); chat_sync( ); break;
     case M_CREATE:      go( SCR_CREATE ); break;
     case M_RULES:       go( SCR_CREATE ); create_edit_rules( ); create_draw( ); break;
     case M_GALLERY:     go( SCR_GALLERY ); break;
@@ -187,7 +203,7 @@ int main( int argc, char *argv[] ) {
   str_copy( net_token, cfg.token, sizeof( net_token ) );
   snd_enabled = cfg.sound;
 
-  printf( cfg_cga ? "DeskMind 0.10.1 (CGA)\n" : "DeskMind 0.10.0\n" );
+  printf( cfg_cga ? "DeskMind 0.11.0 (CGA)\n" : "DeskMind 0.11.0\n" );
   if ( !noNet ) {
     printf( "Starting the network...\n" );
     app_net = ( net_init( ) == 0 );
@@ -261,6 +277,7 @@ int main( int argc, char *argv[] ) {
     int id = 0;
     if ( e.type == EV_KEY ) {
       switch ( e.key ) {
+        case K_F1: show_help( ); continue;
         case K_F2: go( SCR_CHAT ); continue;
         case K_F3: go( SCR_CREATE ); continue;
         case K_F4: go( SCR_GALLERY ); continue;
@@ -278,6 +295,7 @@ int main( int argc, char *argv[] ) {
     }
     if ( id ) { quit = run_command( id ); continue; }
     if ( e.type == EV_NONE ) continue;
+    if ( e.type == EV_KEY && e.key == K_ESC && s_screen == SCR_HELP ) { go( s_prev ); continue; }
     if ( e.type == EV_KEY && e.key == K_ESC ) {
       if ( msg_box( "Exit", "Leave DeskMind?", "Yes|No" ) == 1 ) quit = 1;
       continue;
@@ -289,7 +307,9 @@ int main( int argc, char *argv[] ) {
       case SCR_CREATE:  cmd = create_event( &e ); break;
       case SCR_GALLERY: cmd = gallery_event( &e ); break;
       case SCR_MUSIC:   cmd = music_event( &e ); break;
+      case SCR_HELP:    cmd = help_event( &e ); break;
     }
+    if ( cmd == CMD_BACK ) { go( s_prev ); continue; }
     if ( cmd == CMD_GOTO_CHAT && music_compose_ask ) { music_compose_ask = 0; compose( ); }
     else if ( cmd == CMD_GOTO_CHAT ) {
       go( SCR_CHAT );

@@ -1,0 +1,128 @@
+DeskMind help.  Each "@PAGE name" line starts a page (a button in Help).
+"# " starts a heading.  Keep lines within 74 columns.  Update these pages
+whenever DeskMind gains or changes a feature.
+
+@PAGE Start
+# Welcome to DeskMind
+DeskMind talks over the WiFi to MindServer on the PC. MindServer runs the
+Qwen AI (chat), Krea 2 (drawing) and MIDI-GPT (music). Pictures arrive
+ready for this screen in 16 colours; songs play on the Tandy sound chip.
+
+# Starting
+1. On the PC: START-MINDSERVER.bat.
+2. Boot the Tandy with W (WiFi), then type DESKMIND.
+Without WiFi the Gallery, Slideshow and Music still work.
+
+# Keys
+F1  Help (this)          F2  Chat            F3  Create
+F4  Gallery              F5  Settings        F6  Slideshow
+F7  Music                F8  Stop music
+F10 or Alt+letter opens the menus.  Tab moves between controls,
+Enter presses the default button, Esc cancels a dialog or stops a reply.
+
+# The menus
+DeskMind: Help, About (free memory, limits), Settings, Exit.
+Chat:     Chat, New chat, Open chat, Attach picture, Sync from server.
+Pictures: Create, Enhance rules, Gallery, Sync from server, Slideshow.
+Music:    Music, Random songs, Stop, Compose a song, Sync from server.
+
+# Sync from server
+Chat, Pictures and Music each have "Sync from server". It makes this
+Tandy match MindServer: new things are downloaded, and things deleted
+on MindServer are deleted here too (DeskMind asks first).
+Things that are only on this Tandy can be uploaded, deleted or left
+alone. Songs that only live here (like the bundled ones) always stay.
+
+@PAGE Chat
+# Chatting with Qwen (F2)
+Type a message and press Enter (or click Send). PgUp/PgDn, the arrow
+keys or the scroll bar scroll the chat.
+
+# Pictures in a chat
+Ask in plain words: "draw a castle at sunset". The picture appears a few
+seconds after Qwen's answer. Click a thumbnail to see it full screen.
+"Surprise me with a random picture" lets a random prompt generator
+(latentexplore on the PC) invent one; "a random picture of a dragon"
+keeps the dragon.
+Picture = attach a picture from the Gallery and ask Qwen about it.
+
+# Songs in a chat
+Ask for music: "a spooky tune for my dungeon pictures". A song card
+arrives and starts playing; click it to play or stop it. Ask for any of
+19 styles (blues, jazz, chiptune, synthwave, cracktro...), for "two
+sketches" (then "keep B"), "new drums", "faster", "a long song", or
+"undo that".
+
+# Web search
+Ask about news, the weather or anything recent: Qwen searches the web
+and answers. The status line says what it is searching for.
+
+# Saved chats
+Chats = open or delete a saved chat.  New = start a fresh chat.
+Chat > Sync from server brings chats made or changed on the PC (and new
+titles given there) to this Tandy, sends chats that are longer here,
+and deletes chats that were deleted in MindServer.
+A chat holds about 40,000 characters; then Continue hides the older
+messages (they stay saved) and goes on.
+
+@PAGE Pictures
+# Create (F3)
+Describe a picture. Qwen can improve the prompt first (and let you edit
+it). Krea 2 draws it in about 10 seconds. Again = same prompt, new seed.
+Pictures > Enhance rules = how Qwen improves prompts.
+
+# Gallery (F4)
+Grid or List. Arrows, PgUp/PgDn or the scroll bar move; Enter views.
+Rename changes the title. Delete removes the picture from this Tandy;
+Everywhere also deletes it on MindServer.
+Ask Qwen = attach the picture to a chat.  Shows the newest 500.
+
+# Sync from server
+Downloads pictures made on the PC, and deletes here the pictures that
+were deleted in MindServer (it asks first). Pictures that are only on
+this Tandy can be uploaded to MindServer, deleted here or left alone.
+
+# Slideshow (F6)
+Shows the gallery full screen, oldest first. Space/Right = next,
+Left = back, P = pause, T = titles, E = try effects, Esc = stop.
+From DOS: SLIDES (no network needed).
+
+@PAGE Music
+# Music (F7)
+Your songs. Play = once, Loop = repeat it, Random = random songs one
+after another, Stop (or F8 anywhere). Music keeps playing while you
+chat or look at pictures.
+
+# Making songs
+Compose = ask Qwen in Chat. Revise... makes a new version: pick the
+parts that get new notes (tune, accompaniment, bass), or change drums,
+tempo, key or length. Undo = back to the version before.
+Try two = two short sketches like this song; Keep makes one of them a
+full song.  Long songs (up to about 8 minutes) play from the disk.
+
+# Rename, Delete and Sync
+Rename changes the title. Delete removes the song here; Everywhere
+also deletes it on MindServer. Sync from server downloads songs made on
+the PC and deletes here the songs deleted in MindServer (or replaced
+by a newer version); it asks first. At most 150 songs.
+
+@PAGE Settings
+# Settings (F5)
+MindServer address and Port: where MindServer runs on the PC (its IP
+  address, port 8286).
+Token: only if MindServer asks for one.
+Sound effects: DeskMind's clicks and chimes.
+Use the PC speaker: music and sounds on the speaker (one voice).
+Create: improve my prompt with Qwen - Qwen rewrites your picture idea.
+Create: let me edit the improved prompt first.
+Chat: also improve prompts of pictures Qwen draws.
+Slideshow seconds, Effect and random order: how slideshows play.
+Music: off, random songs, or the last song played during slideshows.
+Save keeps the settings in DESKMIND.CFG.
+
+# If something goes wrong
+"No network"                    boot with W.
+"MindServer is not answering"   start it on the PC; check the address.
+"Qwen ... is not running"       start NInfer on the PC.
+"Slideshow could not start"     the reason is in brackets.
+About (DeskMind menu) shows the free memory and the limits.

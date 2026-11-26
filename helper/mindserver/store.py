@@ -38,11 +38,64 @@ def file_slug(title: str, limit: int = 40) -> str:
     return s or "picture"
 
 
+class Tombstones:
+    """IDs deleted on this server, so DeskMind's Sync can tell "deleted here" from "new on the Tandy".
+
+    One file per store folder, `deleted.tomb` (not .json: the stores list their folder's .json files),
+    one line per deletion: '<ID> <yyyy-mm-ddThh:mm:ss>', newest last, at most `limit` lines.  An ID that
+    comes back (a Tandy upload, a chat synced again) is taken off the list."""
+
+    def __init__(self, folder: str, limit: int = 2000):
+        self.path = os.path.join(folder, "deleted.tomb")
+        self.limit = limit
+        self.lock = threading.Lock()
+
+    def _read(self) -> dict[str, str]:
+        out = {}
+        try:
+            with open(self.path, encoding="ascii", errors="replace") as f:
+                for line in f:
+                    p = line.split()
+                    if p and len(p[0]) == 8:
+                        out.pop(p[0].upper(), None)
+                        out[p[0].upper()] = p[1] if len(p) > 1 else ""
+        except FileNotFoundError:
+            pass
+        return out
+
+    def _write(self, d: dict[str, str]) -> None:
+        items = list(d.items())[-self.limit:]
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="ascii", newline="\n") as f:
+            f.writelines(f"{k} {v}\n" for k, v in items)
+        os.replace(tmp, self.path)
+
+    def add(self, id_: str) -> None:
+        with self.lock:
+            d = self._read()
+            d.pop(id_.upper(), None)
+            d[id_.upper()] = datetime.now().isoformat(timespec="seconds")
+            self._write(d)
+
+    def discard(self, id_: str) -> None:
+        with self.lock:
+            d = self._read()
+            if id_.upper() in d:
+                del d[id_.upper()]
+                self._write(d)
+
+    def ids(self) -> list[str]:
+        """Deleted IDs, newest first."""
+        with self.lock:
+            return list(reversed(self._read()))
+
+
 class Store:
     def __init__(self, folder: str = IMG_DIR):
         self.folder = folder
         os.makedirs(folder, exist_ok=True)
         self.lock = threading.Lock()
+        self.deleted = Tombstones(folder)
 
     # ------------------------------------------------------------ paths
 
@@ -95,6 +148,7 @@ class Store:
             self._write_meta(meta)
             with open(self.tpi_path(info.id, info.mode), "wb") as f:
                 f.write(data)
+        self.deleted.discard(info.id)
         return meta
 
     def meta(self, id_: str) -> dict:
@@ -183,6 +237,8 @@ class Store:
         return meta
 
     def delete(self, id_: str) -> None:
+        if self.exists(id_):
+            self.deleted.add(id_)
         with self.lock:
             for ext in ["png", "json"] + [f"{m}.tpi" for m in D.MODES]:
                 try:

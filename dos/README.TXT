@@ -1,4 +1,4 @@
-DESKMIND 0.10.1 - AI chat, pictures and music for the Tandy 1000 TL/3 (and CGA)
+DESKMIND 0.11.0 - AI chat, pictures and music for the Tandy 1000 TL/3 (and CGA)
 ===========================================================================
 
 DeskMind talks over the PicoMEM WiFi to MindServer on the PC, which runs
@@ -29,6 +29,7 @@ CGA MODE (DESKMIND /CGA, automatic on a PC without Tandy 1000 SL/TL video)
   Sound and music come from the PC speaker on a non-Tandy PC.
 
 KEYS
+  F1 Help (pages about Chat, Pictures, Music and Settings; also DeskMind menu)
   F2 Chat   F3 Create   F4 Gallery   F5 Settings   F6 Slideshow
   F7 Music  F8 Stop music
   F10 or Alt+letter = menus    Tab = next control    Enter = default button
@@ -40,9 +41,12 @@ CHAT (F2)
   ("draw a castle at sunset") and Qwen draws it. Click a thumbnail to see
   it full screen. Picture = attach a gallery picture and ask about it.
   Chats = reopen or delete saved chats.   New = fresh chat.
+  "Surprise me with a random picture": latentexplore on the PC invents it.
+  Chat menu > Sync from server: gets chats made or renamed on the PC, sends
+  chats that are longer here, deletes chats deleted in MindServer (asks).
   Ask for music ("make a spooky tune for the dungeon pictures") and a song
   card arrives a few seconds later; it starts playing, click it to play or
-  stop it again. Styles: cracktro, adventure, dungeon. Also: "two sketches
+  stop it again. 19 styles (blues, jazz, chiptune, synthwave...). "two sketches
   of a song" (then "keep B"), "keep the tune but new drums", "a new bass
   line", "faster", "a long song for the slideshow", "undo that".
   A chat holds about 40,000 characters. When it is full, Continue hides
@@ -58,7 +62,9 @@ GALLERY (F4)
   Rename, Delete (this Tandy only) or Everywhere (MindServer too),
   Everywhere and Rename also change the copy in the other mode's folder
   (PICS or PICSCGA). Other PCs keep their own copies.
-  Ask Qwen, Sync (fetch pictures made on the PC), Slideshow.
+  Ask Qwen, Slideshow. Sync: fetch pictures made on the PC, delete here
+  the ones deleted in MindServer (asks first); pictures only on this Tandy
+  can be uploaded, deleted or left alone.
   Shows the newest 500 pictures.
 
 SLIDESHOW (F6, or SLIDES from DOS - no network needed)
@@ -76,7 +82,8 @@ MUSIC (F7)
   Your songs. Play = once, Loop = repeat it, Random = random songs one
   after another, Stop (or F8 anywhere). Music keeps playing while you
   chat or look at pictures; DeskMind's own sounds are quiet meanwhile.
-  Compose = ask Qwen in Chat. Sync = fetch songs made on the PC.
+  Compose = ask Qwen in Chat. Sync = fetch songs made on the PC and delete
+  here the ones deleted (or replaced) in MindServer; it asks first.
   Rename, Delete (Everywhere = on MindServer too). 150 songs at most.
   Settings (F5): "Music:" plays random songs, or the song you last played
   (looped), during slideshows.
@@ -92,7 +99,7 @@ FILES
   CHATS\*.TCH    chat transcripts   SLIDES.EXE   stand-alone slideshow
   PICSCGA\*.TPI  CGA pictures (about 17K each)
   MUSIC\*.T3     songs              MUSIC\SONGS.LST  song titles
-  MODEM.T3       the online startup sound
+  MODEM.T3       the online startup sound   HELP.TXT  the F1 help pages
 
 TROUBLE?
   "No network"                  boot with W

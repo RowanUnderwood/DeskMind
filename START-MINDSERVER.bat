@@ -2,7 +2,7 @@
 rem ============================================================
 rem  MindServer launcher (DeskMind helper)
 rem
-rem    START-MINDSERVER            NInfer (5090) + ComfyUI (4090) + music worker (3090) + MindServer
+rem    START-MINDSERVER            NInfer (5090) + ComfyUI (4090) + music worker (3090) + latentexplore + MindServer
 rem    START-MINDSERVER noqwen     ComfyUI + music worker + MindServer (no chat)
 rem    START-MINDSERVER server     MindServer only (tests, dithering)
 rem
@@ -62,6 +62,18 @@ if not errorlevel 1 (
     start "Music worker (3090)" cmd /c call "%MUSIC%"
 ) else (
     echo No music worker in Labtext2midi - DeskMind can play songs but not compose new ones.
+)
+
+rem latentexplore (Random AI Prompt Local) gives chat its random picture prompts; it starts none of its own helpers
+set "LATENT=H:\latentexplore\launch-desktop.bat"
+call :alive http://127.0.0.1:4173/api/manage/ping
+if not errorlevel 1 (
+    echo latentexplore is already running - not starting it again.
+) else if exist "%LATENT%" (
+    echo Starting latentexplore ^(random picture prompts^)...
+    start "latentexplore" /d "H:\latentexplore" cmd /c call "%LATENT%"
+) else (
+    echo No latentexplore at %LATENT% - chat can't make random pictures.
 )
 
 :server

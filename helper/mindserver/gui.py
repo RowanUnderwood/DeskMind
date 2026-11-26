@@ -1,25 +1,26 @@
 """MindServer window (PySide6).  A native desktop window on purpose: a browser
 tab would take VRAM on GPU 0, which NInfer needs.
 
-Tabs: Services, Generation, Dither Lab, Gallery, Music, AI, Tandy.
+Tabs: Services, Generation, Dither Lab, Gallery, Chats, Music, AI, Tandy.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import html
 import logging
 import os
 import time
 
 from PIL import Image
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QIcon, QImage, QPixmap, QTextDocument
 from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-                               QScrollArea, QSlider, QSpinBox, QSplitter, QTabWidget, QVBoxLayout,
-                               QWidget)
+                               QScrollArea, QSlider, QSpinBox, QSplitter, QTabWidget, QTextBrowser,
+                               QVBoxLayout, QWidget)
 
 from . import dither as D
 from . import tpi
@@ -32,7 +33,7 @@ from .store import file_slug
 log = logging.getLogger("mindserver.gui")
 
 DOT = {"up": "#2ecc40", "down": "#ff4136", "unknown": "#aaaaaa"}
-NAMES = {"qwen": "NInfer", "comfy": "ComfyUI", "music": "the music worker"}
+NAMES = {"qwen": "NInfer", "comfy": "ComfyUI", "music": "the music worker", "latent": "latentexplore"}
 EXPORT_DIR = os.path.join(PROJECT_DIR, "docs")
 
 
@@ -104,7 +105,8 @@ class ServicesTab(QWidget):
         self.dots = {}
         rows = [("qwen", "NInfer / Qwen (RTX 5090)", win.config["qwen"]["url"]),
                 ("comfy", "ComfyUI / Krea2 (RTX 4090)", win.config["comfy"]["url"]),
-                ("music", "Music worker / MIDI-GPT (RTX 3090)", win.config["music"]["url"])]
+                ("music", "Music worker / MIDI-GPT (RTX 3090)", win.config["music"]["url"]),
+                ("latent", "latentexplore (random pictures)", win.config["latent"]["url"])]
         for r, (key, name, url) in enumerate(rows):
             dot = QLabel("●")
             self.dots[key] = dot
@@ -117,12 +119,13 @@ class ServicesTab(QWidget):
             g.addWidget(b1, r, 3)
             g.addWidget(b2, r, 4)
         s = win.config["server"]
-        g.addWidget(QLabel("●"), 3, 0)
-        self.dot_server = g.itemAtPosition(3, 0).widget()
+        n = len(rows)                           # rows below the services
+        g.addWidget(QLabel("●"), n, 0)
+        self.dot_server = g.itemAtPosition(n, 0).widget()
         self.dot_server.setStyleSheet(f"color: {DOT['up']}; font-size: 16px")
-        g.addWidget(QLabel(f"<b>MindServer {VERSION}</b>"), 3, 1)
-        g.addWidget(QLabel(f"port {s['port']}  (DeskMind connects here)"), 3, 2)
-        g.addWidget(QLabel("Qwen model for Start"), 4, 1)
+        g.addWidget(QLabel(f"<b>MindServer {VERSION}</b>"), n, 1)
+        g.addWidget(QLabel(f"port {s['port']}  (DeskMind connects here)"), n, 2)
+        g.addWidget(QLabel("Qwen model for Start"), n + 1, 1)
         self.model = QComboBox()
         self.model.addItem("thinkingcap (ThinkingCap fine-tune)", "thinkingcap")
         self.model.addItem("full (published NVFP4)", "full")
@@ -131,21 +134,21 @@ class ServicesTab(QWidget):
         self.model.setToolTip("Sets WIN_MODEL when MindServer or START-MINDSERVER starts NInfer.\n"
                               "A running NInfer keeps its model until it is stopped and started again.")
         self.model.currentIndexChanged.connect(self.model_changed)
-        g.addWidget(self.model, 4, 2)
+        g.addWidget(self.model, n + 1, 2)
         self.running = QLabel()
-        g.addWidget(self.running, 4, 3, 1, 3)
+        g.addWidget(self.running, n + 1, 3, 1, 3)
         note = QLabel("NInfer needs about 29 GB free on GPU 0 for thinkingcap (25 GB for full); "
                       "start it first, from a clean boot if it refuses.")
         note.setStyleSheet("color: #888")
-        g.addWidget(note, 5, 1, 1, 4)
+        g.addWidget(note, n + 2, 1, 1, 4)
         b_off = QPushButton("Shut down all")
-        b_off.setToolTip("Stop NInfer, ComfyUI and the music worker, then close MindServer")
+        b_off.setToolTip("Stop NInfer, ComfyUI, the music worker and latentexplore, then close MindServer")
         b_off.clicked.connect(self.shutdown)
-        g.addWidget(b_off, 3, 3, 1, 2)
+        g.addWidget(b_off, n, 3, 1, 2)
         g.setColumnMinimumWidth(1, 220)
         g.setColumnMinimumWidth(2, 260)
         for col in (3, 4):
-            for row in (0, 1, 2):
+            for row in range(n):
                 g.itemAtPosition(row, col).widget().setFixedWidth(90)
         g.setColumnStretch(5, 1)
         lay.addWidget(box)
@@ -210,14 +213,15 @@ class ServicesTab(QWidget):
         self.win.server.services.start(key)
 
     def stop(self, key):
-        if QMessageBox.question(self, "Stop", f"Stop {NAMES[key]}?") \
+        extra = "\n\nThis closes the latentexplore window." if key == "latent" else ""
+        if QMessageBox.question(self, "Stop", f"Stop {NAMES[key]}?{extra}") \
                 == QMessageBox.StandardButton.Yes:
             log.info("stopping %s", key)
             self.win.server.services.stop(key)
 
     def shutdown(self):
         if QMessageBox.question(self, "Shut down all",
-                                "Stop NInfer, ComfyUI and the music worker and close MindServer?\n"
+                                "Stop NInfer, ComfyUI, the music worker and latentexplore and close MindServer?\n"
                                 "The Tandy loses its connection until MindServer runs again.") \
                 != QMessageBox.StandardButton.Yes:
             return
@@ -748,6 +752,19 @@ class GalleryTab(QWidget):
             if m["id"] == keep:
                 self.list.setCurrentItem(it)
 
+    def select(self, id_: str) -> None:
+        """Show one picture (from the Chats tab)."""
+        for i in range(self.list.count()):
+            if self.list.item(i).data(Qt.ItemDataRole.UserRole) == id_.upper():
+                self.list.setCurrentRow(i)
+                self.list.scrollToItem(self.list.item(i))
+                return
+        self.refresh()                          # made since the last refresh?
+        for i in range(self.list.count()):
+            if self.list.item(i).data(Qt.ItemDataRole.UserRole) == id_.upper():
+                self.list.setCurrentRow(i)
+                return
+
     def show_details(self, *_):
         id_ = self.current_id()
         if not id_:
@@ -1219,6 +1236,210 @@ class TandyTab(QWidget):
         log.info("Tandy settings saved")
 
 
+
+# ====================================================================== Chats
+
+class ChatsTab(QWidget):
+    """Saved chats (data\\chats): search, read with picture thumbnails, rename, delete, export.
+    A deletion is recorded (store.Tombstones), so the Tandy's Chat > Sync from server deletes it there too."""
+
+    THUMB = (160, 120)
+
+    def __init__(self, win: "MainWindow"):
+        super().__init__()
+        self.win = win
+        self.chats: list[dict] = []             # ChatStore.list() rows plus "text" (lower case, for search)
+        self.thumbs: dict[str, QImage] = {}
+        lay = QHBoxLayout(self)
+        left = QVBoxLayout()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search titles and messages")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.fill)
+        left.addWidget(self.search)
+        self.list = QListWidget()
+        self.list.currentRowChanged.connect(self.show_chat)
+        left.addWidget(self.list, 1)
+        self.count = QLabel()
+        left.addWidget(self.count)
+        row = QHBoxLayout()
+        for text, fn in [("Refresh", self.refresh), ("Rename…", self.rename), ("Delete", self.delete),
+                         ("Export…", self.export)]:
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        left.addLayout(row)
+        wrap = QWidget(); wrap.setLayout(left); wrap.setMaximumWidth(420)
+        lay.addWidget(wrap)
+        self.view = QTextBrowser()
+        self.view.setOpenLinks(False)
+        self.view.anchorClicked.connect(self.link)
+        self.view.setPlaceholderText("Pick a chat. Click a picture to open it in the Gallery.")
+        lay.addWidget(self.view, 1)
+        self.refresh()
+
+    # ------------------------------------------------------------ list
+
+    def refresh(self):
+        store = self.win.server.chat.chats
+        keep = self.current_id()
+        rows = []
+        for c in store.list():
+            try:
+                chat = store.load(c["id"])
+            except (OSError, ValueError):
+                continue
+            words = [c["title"]] + [m.get("text", "") for m in chat.get("messages", [])]
+            rows.append(dict(c, text=" ".join(words).lower()))
+        self.chats = rows
+        self.fill(keep=keep)
+
+    def fill(self, *_, keep: str | None = None):
+        keep = keep or self.current_id()
+        q = self.search.text().strip().lower()
+        self.list.blockSignals(True)
+        self.list.clear()
+        shown = [c for c in self.chats if all(w in c["text"] for w in q.split())]
+        for c in shown:
+            when = c["updated"][:16].replace("T", " ")
+            it = QListWidgetItem(f"{c['title']}\n{when}   {c['count']} messages   {c['id']}")
+            it.setData(Qt.ItemDataRole.UserRole, c["id"])
+            self.list.addItem(it)
+        self.list.blockSignals(False)
+        self.count.setText(f"{len(shown)} of {len(self.chats)} chats" if q else f"{len(self.chats)} chats")
+        ids = [c["id"] for c in shown]
+        if keep in ids:
+            self.list.setCurrentRow(ids.index(keep))
+        else:
+            self.view.clear()
+
+    def current_id(self) -> str | None:
+        it = self.list.currentItem()
+        return it.data(Qt.ItemDataRole.UserRole) if it else None
+
+    # ------------------------------------------------------------ transcript
+
+    def thumb(self, id_: str) -> QImage | None:
+        """The picture as the Tandy shows it, small; None if MindServer doesn't have it."""
+        if id_ not in self.thumbs:
+            st = self.win.server.store
+            img = None
+            if st.exists(id_):
+                try:
+                    info = tpi.parse(st.tpi_bytes(id_))
+                    s = self.win.config.dither_settings()
+                    rgb = D.to_rgb(info.thumb_idx(), s, info.thumb_rgb(s)).resize(self.THUMB, Image.Resampling.NEAREST)
+                    img = to_pixmap(rgb).toImage()
+                except Exception:
+                    img = None
+            self.thumbs[id_] = img
+        return self.thumbs[id_]
+
+    def picture_html(self, id_: str, title: str, how: str) -> str:
+        img = self.thumb(id_)
+        doc = self.view.document()
+        cap = html.escape(f"{how}: {title or id_}")
+        if img is None:
+            return f"<p style='color:#888'>[{cap} ({id_}) - not on MindServer any more]</p>"
+        doc.addResource(QTextDocument.ResourceType.ImageResource, QUrl(f"thumb:{id_}"), img)
+        return (f"<p><a href='pic:{id_}'><img src='thumb:{id_}' width={self.THUMB[0]} height={self.THUMB[1]}></a>"
+                f"<br><span style='color:#888'>{cap}</span></p>")
+
+    def show_chat(self, *_):
+        id_ = self.current_id()
+        if not id_:
+            self.view.clear()
+            return
+        try:
+            chat = self.win.server.chat.chats.load(id_)
+        except (OSError, ValueError) as e:
+            self.view.setPlainText(f"Can't read chat {id_}: {e}")
+            return
+        out = [f"<h2>{html.escape(chat.get('title', ''))}</h2>",
+               f"<p style='color:#888'>{id_} - started {chat.get('created', '')[:16].replace('T', ' ')}, "
+               f"last message {chat.get('updated', '')[:16].replace('T', ' ')}</p>"]
+        for m in chat.get("messages", []):
+            who, color = ("You", "#2060c0") if m["role"] == "user" else ("Qwen", "#208040")
+            text = html.escape(m.get("text", "")).replace("\n", "<br>")
+            out.append(f"<p><b style='color:{color}'>{who}:</b> {text}</p>")
+            if m.get("image"):
+                out.append(self.picture_html(m["image"], "", "Attached"))
+            for d in m.get("drawn", []):
+                how = "Random picture" if d.get("tool") == "random_picture" else "Drawn"
+                out.append(self.picture_html(d["id"], d.get("title", ""), how))
+            for s in m.get("music", []):
+                out.append(f"<p style='color:#a06000'>&#9835; Song: {html.escape(s.get('title') or s.get('id', ''))}</p>")
+            for t in m.get("tools", []):
+                what = (t.get("args") or {}).get("query") or (t.get("args") or {}).get("id_or_url") or ""
+                out.append(f"<p style='color:#888'>[{html.escape(t.get('name', ''))}: {html.escape(str(what))}]</p>")
+        self.view.setHtml("\n".join(out))
+
+    def link(self, url: QUrl):
+        if url.scheme() == "pic":
+            self.win.gallery.select(url.path())
+            self.win.tabs.setCurrentWidget(self.win.gallery)
+
+    # ------------------------------------------------------------ actions
+
+    def rename(self):
+        id_ = self.current_id()
+        if not id_:
+            return
+        store = self.win.server.chat.chats
+        chat = store.load(id_)
+        title, ok = QInputDialog.getText(self, "Rename chat", "Title:", text=chat.get("title", ""))
+        title = " ".join(title.split())[:60]
+        if ok and title:
+            chat["title"] = title
+            store.save(chat)
+            log.info("chat %s renamed: %s", id_, title)
+            self.refresh()
+
+    def delete(self):
+        id_ = self.current_id()
+        if not id_:
+            return
+        title = self.list.currentItem().text().split("\n")[0]
+        if QMessageBox.question(self, "Delete chat",
+                                f"Delete the chat \"{title}\" from MindServer?\n\n"
+                                "The Tandy deletes its copy on its next Chat > Sync from server. "
+                                "Its pictures and songs stay in the Gallery and Music tabs.") \
+                == QMessageBox.StandardButton.Yes:
+            self.win.server.chat.chats.delete(id_)
+            log.info("chat %s deleted", id_)
+            self.refresh()
+
+    def export(self):
+        id_ = self.current_id()
+        if not id_:
+            return
+        chat = self.win.server.chat.chats.load(id_)
+        os.makedirs(EXPORT_DIR, exist_ok=True)
+        path, _ = QFileDialog.getSaveFileName(self, "Export chat",
+                                              os.path.join(EXPORT_DIR, file_slug(chat.get("title", "chat")) + ".md"),
+                                              "Markdown (*.md);;Text (*.txt)")
+        if not path:
+            return
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(chat_markdown(chat))
+        log.info("chat %s exported to %s", id_, path)
+
+
+def chat_markdown(chat: dict) -> str:
+    """A chat as Markdown: messages, attached/drawn pictures and songs by title and ID."""
+    out = [f"# {chat.get('title', '')}", "",
+           f"Chat {chat.get('id', '')}, started {chat.get('created', '')[:16].replace('T', ' ')}", ""]
+    for m in chat.get("messages", []):
+        out += [f"**{'You' if m['role'] == 'user' else 'Qwen'}:** {m.get('text', '')}", ""]
+        if m.get("image"):
+            out += [f"*Attached picture {m['image']}*", ""]
+        for d in m.get("drawn", []):
+            how = "Random picture" if d.get("tool") == "random_picture" else "Picture"
+            out += [f"*{how} {d['id']}: {d.get('title', '')}*" + (f" - prompt: {d['prompt']}" if d.get("prompt") else ""), ""]
+        for s in m.get("music", []):
+            out += [f"*Song {s.get('id', '')}: {s.get('title', '')}*", ""]
+    return "\n".join(out).rstrip() + "\n"
+
 # ====================================================================== window
 
 class MainWindow(QMainWindow):
@@ -1239,7 +1460,10 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.generation, "Generation")
         self.tabs.addTab(self.lab, "Dither Lab")
         self.tabs.addTab(self.gallery, "Gallery")
+        self.chats = ChatsTab(self)
+        self.tabs.addTab(self.chats, "Chats")
         self.tabs.addTab(MusicTab(self), "Music")
+        self.tabs.currentChanged.connect(self.tab_changed)
         self.ai = AITab(self)
         self.tabs.addTab(self.ai, "AI")
         self.tabs.addTab(TandyTab(self), "Tandy")
@@ -1255,6 +1479,10 @@ class MainWindow(QMainWindow):
         self._handler = handler
         server.services.on_change = self.bridge.status.emit
         server.jobs.listeners.append(self.bridge.job.emit)
+
+    def tab_changed(self, _index):
+        if self.tabs.currentWidget() is self.chats:
+            self.chats.refresh()                # the Tandy and the AI tab add chats while it is hidden
 
     def on_job(self, job):
         self.generation.on_job(job)

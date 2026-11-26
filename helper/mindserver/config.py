@@ -56,6 +56,13 @@ DEFAULTS = {
         "worker_bat": os.path.join(PROJECT_DIR, "Labtext2midi", "launch-music-worker.bat"),
         "effort_spec": "low",               # Qwen effort for turning a description into a song spec
     },
+    "latent": {                             # latentexplore (Random AI Prompt Local): random picture prompts
+        "url": "http://127.0.0.1:4173",     # its API; if 4173 was taken it picked another port (see its Providers tab)
+        "bat": r"H:\latentexplore\launch-desktop.bat",
+        "exe_name": "Random AI Prompt Local.exe",
+        "tool": True,                       # offer Qwen the random_picture tool while latentexplore is up
+        "timeout": 180,                     # seconds for the prompt + Auto-fix (NInfer) calls
+    },
     "search": {                             # web search in chat (search.py, needs "tools")
         "enabled": True,
         "node": "node",                     # Node.js for the MCP server in helper\mcp

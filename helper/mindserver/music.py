@@ -75,6 +75,8 @@ class MusicStore:
         self.folder = folder
         os.makedirs(folder, exist_ok=True)
         self.lock = threading.RLock()
+        from .store import Tombstones
+        self.deleted = Tombstones(folder)        # replaced revisions and the dropped sketch count as deleted
 
     def path(self, id_: str, ext: str) -> str:
         return os.path.join(self.folder, f"{id_.upper()}.{ext}")
@@ -142,6 +144,8 @@ class MusicStore:
             self._write_meta(id_, m)
 
     def delete(self, id_: str) -> None:
+        if self.exists(id_):
+            self.deleted.add(id_)
         with self.lock:
             for ext in ("t3", "mid", "wav", "json", "arr.json", "spk.wav"):
                 try:

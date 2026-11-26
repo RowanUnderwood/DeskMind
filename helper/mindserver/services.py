@@ -1,4 +1,4 @@
-"""Health checks and start/stop for NInfer (Qwen), ComfyUI and the music worker (MIDI-GPT).
+"""Health checks and start/stop for NInfer (Qwen), ComfyUI, the music worker (MIDI-GPT) and latentexplore.
 
     python -m mindserver.services model   prints the configured NInfer model (for START-MINDSERVER.bat)
     python -m mindserver.services check   prints a warning if the running NInfer holds the other model
@@ -36,6 +36,18 @@ def check_comfy(url: str) -> str:
         r = httpx.get(url.rstrip("/") + "/system_stats", timeout=2)
         return "up" if r.status_code == 200 else f"http {r.status_code}"
     except httpx.HTTPError:
+        return "down"
+
+
+def check_latent(url: str) -> str:
+    """latentexplore (Random AI Prompt Local): its backend answers /api/manage/ping with {"ok":true}.
+    If 4173 was taken when it started, it picked a random port, and this reports "down"."""
+    try:
+        r = httpx.get(url.rstrip("/") + "/api/manage/ping", timeout=2)
+        if r.status_code != 200:
+            return f"http {r.status_code}"
+        return "up" if r.json().get("ok") is True else "unknown"
+    except (httpx.HTTPError, ValueError, AttributeError):
         return "down"
 
 
@@ -79,7 +91,7 @@ class Services:
 
     def __init__(self, config: Config, on_change=None, interval: float = 3.0):
         self.config = config
-        self.status = {"qwen": "unknown", "comfy": "unknown", "music": "unknown"}
+        self.status = {"qwen": "unknown", "comfy": "unknown", "music": "unknown", "latent": "unknown"}
         self.on_change = on_change
         self.interval = interval
         threading.Thread(target=self._loop, name="services", daemon=True).start()
@@ -89,7 +101,8 @@ class Services:
             from .music import check_worker
             new = {"qwen": check_qwen(self.config["qwen"]["url"]),
                    "comfy": check_comfy(self.config["comfy"]["url"]),
-                   "music": check_worker(self.config["music"]["url"])}
+                   "music": check_worker(self.config["music"]["url"]),
+                   "latent": check_latent(self.config["latent"]["url"])}
             if new != self.status:
                 if new["qwen"] == "up" and self.status["qwen"] != "up":
                     model, ctx = ninfer_running(self.config)
@@ -103,6 +116,11 @@ class Services:
             time.sleep(self.interval)
 
     def start(self, name: str) -> None:
+        if name == "latent":
+            # launch-desktop.bat `start`s the exe and returns; its own console shows any error (it pauses).
+            subprocess.Popen(["cmd", "/c", "call", self.config["latent"]["bat"]], creationflags=NEW_CONSOLE,
+                             cwd=os.path.dirname(self.config["latent"]["bat"]) or None)
+            return
         if name == "music":
             subprocess.Popen(["cmd", "/c", "start", "Music worker (3090)", "cmd", "/c", "call",
                               self.config["music"]["worker_bat"]], creationflags=NEW_CONSOLE)
@@ -117,7 +135,11 @@ class Services:
         subprocess.Popen(["cmd", "/c", "start", title, "cmd", "/c", "call", bat], creationflags=NEW_CONSOLE, env=env)
 
     def stop(self, name: str) -> None:
-        if name == "qwen":
+        if name == "latent":
+            # No shutdown endpoint: ending the window's process tree also ends its Node backend.
+            subprocess.run(["taskkill", "/IM", self.config["latent"]["exe_name"], "/T", "/F"], capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        elif name == "qwen":
             subprocess.Popen(["cmd", "/c", "call", self.config["services"]["ninfer_stop_bat"]],
                              creationflags=NEW_CONSOLE)
         elif name == "music":

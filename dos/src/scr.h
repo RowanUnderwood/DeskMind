@@ -15,6 +15,7 @@ void chat_new( void );
 void chat_open( void );
 void chat_pick_attach( void );
 void chat_prefill( const char *text );   // start the input line with text (cursor at its end)
+void chat_sync( void );                  // Chat > Sync from server (see scr_chat.cpp)
 
 // Create
 void create_init( void );
@@ -41,5 +42,12 @@ void music_sync( void );
 int  music_download( const char *id, const char *title, unsigned long when );   // 0 = ok
 int  music_have( const char *id );
 extern char music_compose_ask;     // Compose was pressed (main switches to Chat)
+
+// Help (F1): pages from HELP.TXT next to DESKMIND.EXE
+int  help_open( int page );        // page: HELP_* (from the current screen); 0 = ok (else it said why)
+void help_close( void );           // frees its memory (main calls it when leaving the screen)
+void help_draw( void );
+int  help_event( Event *e );       // CMD_BACK = Close
+enum { HELP_START, HELP_CHAT, HELP_PICTURES, HELP_MUSIC, HELP_SETTINGS };
 
 #endif

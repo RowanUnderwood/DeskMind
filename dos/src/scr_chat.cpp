@@ -501,13 +501,15 @@ static long tch_fit( FILE *f, long from, const Cost *fit ) {
   return nring ? ring[ ( first + nring - 1 ) % RING ].at : -1;
 }
 
-// The chat's title: the first line of the first user message (near the start of the file)
+// The chat's title: a leading !T line (MindServer's title, so renames there show here),
+// else the first line of the first user message (near the start of the file)
 static void tch_title( FILE *f ) {
   static char line[ 120 ];
   int afterUser = 0;
   rewind( f );
   for ( int i = 0; i < 20 && fgets( line, sizeof( line ), f ); i++ ) {
     line[ strcspn( line, "\r\n" ) ] = 0;
+    if ( i == 0 && !strncmp( line, "!T ", 3 ) && line[3] ) { str_copy( s_title, line + 3, sizeof( s_title ) ); return; }
     if ( afterUser && line[0] && line[0] != '!' ) { str_copy( s_title, line, sizeof( s_title ) ); return; }
     afterUser = !strcmp( line, ">U" ) || ( afterUser && line[0] == '!' );
   }
@@ -655,8 +657,11 @@ static void scan_chats_disk( void ) {
     if ( f ) {
       char buf[120];
       int nextIsUser = 0;
+      int first = 1;
       while ( fgets( buf, sizeof( buf ), f ) ) {
         buf[ strcspn( buf, "\r\n" ) ] = 0;
+        if ( first && !strncmp( buf, "!T ", 3 ) && buf[3] ) { str_copy( line, buf + 3, sizeof( line ) ); break; }
+        first = 0;
         if ( nextIsUser && buf[0] != '!' ) { str_copy( line, buf, sizeof( line ) ); break; }
         nextIsUser = !strcmp( buf, ">U" );
       }
@@ -739,6 +744,178 @@ static void chats_dialog( void ) {
   }
   else if ( r == 3 ) clear_chat( );
   chat_draw( );
+}
+
+// ---------------------------------------------------------------- sync from server
+
+// A chat on MindServer (GET /chats: '<id> <yyyymmddhhmm> <messages> <title>', newest first)
+struct SrvChat { char id[9]; unsigned count; char title[44]; };
+struct CSync { SrvChat far *c; unsigned n, max; int full; };
+
+static int c_list_line( void *ctx, char *line ) {
+  CSync *s = (CSync *)ctx;
+  SrvChat c;
+  char stamp[16];
+  int k = 0;
+  if ( sscanf( line, "%8s %15s %u %n", c.id, stamp, &c.count, &k ) < 3 || strlen( c.id ) != 8 ) return 0;
+  str_copy( c.title, line + k, sizeof( c.title ) );
+  if ( s->n >= s->max ) { s->full = 1; return 0; }
+  _fmemcpy( &s->c[ s->n++ ], &c, sizeof( c ) );
+  return 0;
+}
+
+static int srv_find( const CSync *s, const char *id ) {
+  for ( unsigned i = 0; i < s->n; i++ )
+    if ( str_ieq( id, s->c[i].id ) ) return (int)i;
+  return -1;
+}
+
+// A local chat's message count, and its title: the !T line (sent by MindServer 0.11+), else the
+// first line of the first user message (*titled = 0).  1 = no such file.
+static int tch_info( const char *id, unsigned *count, char *title, unsigned tsize, int *titled ) {
+  char path[80], line[100];
+  chat_file( path, id );
+  FILE *f = fopen( path, "rb" );
+  *count = 0; *titled = 0; title[0] = 0;
+  if ( !f ) return 1;
+  Rd r;
+  rd_open( &r, f, 0 );
+  int whole, continued = 0, afterUser = 0, any = 0;
+  while ( rd_line( &r, line, sizeof( line ), &whole ) ) {
+    if ( !continued ) {
+      if ( !strcmp( line, ">U" ) || !strcmp( line, ">A" ) ) { ( *count )++; any = 1; afterUser = line[1] == 'U'; }
+      else if ( !any && !strncmp( line, "!T ", 3 ) && !*titled ) { str_copy( title, line + 3, tsize ); *titled = 1; }
+      else if ( afterUser && line[0] != '!' ) {
+        if ( !title[0] ) str_copy( title, line, tsize );
+        afterUser = 0;
+      }
+      else if ( line[0] != '!' ) afterUser = 0;
+    }
+    continued = !whole;
+  }
+  fclose( f );
+  return 0;
+}
+
+static int download_chat( const char *id ) {
+  char tmp[80], file[80], path[40];
+  sprintf( tmp, "%s\\%.8s.TMP", cfg.chats, id );
+  chat_file( file, id );
+  sprintf( path, "/chat/%.8s", id );
+  int st = 0;
+  snd_settle( ); snd_log( SL_DISK_BEGIN, SD_DOWNLOAD );
+  long n = http_get_file( cfg.server, cfg.port, path, tmp, 0, &st );
+  snd_log( SL_DISK_END, SD_DOWNLOAD );
+  if ( n <= 0 || st != 200 ) { remove( tmp ); return 1; }
+  remove( file );
+  if ( rename( tmp, file ) ) { remove( tmp ); return 1; }
+  return 0;
+}
+
+static int upload_chat( const char *id ) {
+  char file[80], path[40];
+  chat_file( file, id );
+  sprintf( path, "/chat/%.8s/sync", id );
+  return http_post_file( cfg.server, cfg.port, path, file, "text/plain" ) == 200 ? 0 : 1;
+}
+
+// Chat > Sync from server: chats new or longer on MindServer (or renamed there) are downloaded,
+// chats longer here are sent, chats deleted there are deleted here (asks first), and chats only
+// here can be uploaded or deleted.  Only MindServer's newest 100 chats are fetched.
+void chat_sync( void ) {
+  if ( !app_need_net( "Sync" ) ) return;
+  CSync s;
+  s.n = 0; s.max = 300; s.full = 0;
+  unsigned seg;
+  if ( _dos_allocmem( (unsigned)( ( sizeof( SrvChat ) * 300ul + 15 ) >> 4 ), &seg ) ) {
+    msg_box( "Sync chats", "Not enough memory.", "OK" );
+    return;
+  }
+  s.c = (SrvChat far *)MK_FP( seg, 0 );
+  IdSet del;
+  del.seg = 0;
+  busy_begin( "Sync chats", "Asking for the chat list..." );
+  int st = app_get_lines( "/chats", c_list_line, &s );
+  if ( st == 200 ) {
+    busy_text( "Asking what was deleted on MindServer..." );
+    st = app_fetch_deleted( &del, "chat" );
+  }
+  busy_end( );
+  if ( st != 200 ) {
+    ids_free( &del ); _dos_freemem( seg );
+    if ( st == APP_CANCELLED ) app_status( "Sync cancelled." );
+    else msg_box( "Sync chats", app_sync_error( st ), "OK" );
+    return;
+  }
+  scan_chats( );                                   // s_list: the newest MAX_CHATS chats here
+  int known = !s.full && !del.full, nDel = 0, nOnly = 0;
+  for ( int i = 0; i < s_nlist; i++ ) {
+    if ( ids_has( &del, s_list[i].id ) ) nDel++;
+    else if ( known && srv_find( &s, s_list[i].id ) < 0 ) nOnly++;
+  }
+  char q[300];
+  int only = 0, delOk = 0;
+  if ( nOnly ) {
+    sprintf( q, "%d chat%s on this %s %s not on MindServer and not deleted there (deletions from "
+                "before this version were not recorded).  Upload = send %s to MindServer.  "
+                "Delete here = remove %s from this %s.",
+             nOnly, nOnly == 1 ? "" : "s", app_pc( ), nOnly == 1 ? "is" : "are",
+             nOnly == 1 ? "it" : "them", nOnly == 1 ? "it" : "them", app_pc( ) );
+    only = msg_box( "Sync chats", q, "Upload|Delete here|Leave" );
+  }
+  if ( nDel ) {
+    sprintf( q, "%d chat%s on this %s %s deleted on MindServer.  Delete %s here too?",
+             nDel, nDel == 1 ? "" : "s", app_pc( ), nDel == 1 ? "was" : "were", nDel == 1 ? "it" : "them" );
+    delOk = msg_box( "Sync chats", q, "Delete|Keep" ) == 1;
+  }
+  busy_begin( "Sync chats", "Working..." );
+  int got = 0, sent = 0, removed = 0, failed = 0, same = 0, openGone = 0, openNew = 0;
+  char msg[70];
+  // Chats here: deleted there, or only here
+  for ( int i = 0; i < s_nlist; i++ ) {
+    const char *id = s_list[i].id;
+    int del1 = ids_has( &del, id ), only1 = !del1 && known && srv_find( &s, id ) < 0;
+    if ( ( del1 && delOk ) || ( only1 && only == 2 ) ) {
+      char path[80];
+      chat_file( path, id );
+      if ( remove( path ) ) failed++;
+      else { removed++; if ( !strcmp( id, s_chatId ) ) openGone = 1; }
+    }
+    else if ( only1 && only == 1 ) {
+      sprintf( msg, "Sending chat %s...", id );
+      busy_text( msg );
+      if ( upload_chat( id ) ) failed++; else sent++;
+    }
+  }
+  // Chats on MindServer (its newest MAX_CHATS): new, longer or renamed there -> download; longer here -> send
+  for ( unsigned i = 0; i < s.n && i < MAX_CHATS; i++ ) {
+    SrvChat c;
+    _fmemcpy( &c, &s.c[i], sizeof( c ) );
+    unsigned lc;
+    char ltitle[44];
+    int titled, act = 0;                           // 1 = download, 2 = send
+    if ( tch_info( c.id, &lc, ltitle, sizeof( ltitle ), &titled ) ) act = 1;
+    else if ( c.count > lc ) act = 1;
+    else if ( lc > c.count ) act = 2;
+    else if ( titled ? strcmp( c.title, ltitle ) != 0 : strncmp( c.title, ltitle, strlen( c.title ) ) != 0 ) act = 1;
+    if ( !act ) { same++; continue; }
+    sprintf( msg, "%s chat %d of %d: %.30s", act == 1 ? "Getting" : "Sending", i + 1, s.n < MAX_CHATS ? s.n : MAX_CHATS, c.title );
+    busy_text( msg );
+    if ( kbd_get( ) == K_ESC ) break;
+    if ( act == 1 ) {
+      if ( download_chat( c.id ) ) failed++;
+      else { got++; if ( !strcmp( c.id, s_chatId ) ) openNew = 1; }
+    }
+    else if ( upload_chat( c.id ) ) failed++; else sent++;
+  }
+  busy_end( );
+  ids_free( &del );
+  _dos_freemem( seg );
+  if ( openGone ) clear_chat( );
+  else if ( openNew ) { char id[9]; strcpy( id, s_chatId ); load_chat( id ); }
+  chat_draw( );
+  app_status( "Chat sync: %d new or updated, %d sent, %d deleted, %d already the same%s", got, sent, removed, same,
+              failed ? ", some failed" : "" );
 }
 
 // ---------------------------------------------------------------- sending
@@ -855,6 +1032,7 @@ static void send_message( void ) {
         state = t;
       }
       else if ( !strncmp( arg, "composing", 9 ) ) state = "Composing the song on the PC...  (Esc = stop)";
+      else if ( !strncmp( arg, "randomizing", 11 ) ) state = "Inventing a random picture...  (Esc = stop)";
       else if ( !strncmp( arg, "searching", 9 ) ) {
         static char w[72];
         sprintf( w, "Searching the web: %.32s  (Esc = stop)", arg[9] ? arg + 10 : "" );

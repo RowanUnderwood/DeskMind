@@ -194,58 +194,81 @@ int music_have( const char *id ) {
   return access( p, 0 ) == 0;
 }
 
+struct MWant { char id[9]; char title[40]; unsigned long when; };
+struct MSync { MWant *want; int nwant, room, have, more; };
+
+static int m_list_line( void *ctx, char *line ) {
+  MSync *m = (MSync *)ctx;
+  MWant w;
+  char stamp[16];
+  unsigned secs;
+  int k = 0;
+  if ( sscanf( line, "%8s %15s %u %n", w.id, stamp, &secs, &k ) < 3 ) return 0;
+  w.when = jb_when_parse( stamp );
+  str_copy( w.title, line + k, sizeof( w.title ) );
+  if ( music_have( w.id ) ) m->have++;
+  else if ( m->nwant < m->room ) m->want[ m->nwant++ ] = w;
+  else m->more++;
+  return 0;
+}
+
+// Sync from server: download new songs, and delete here the ones deleted on MindServer (asks
+// first).  Songs that are only here stay: the bundled ones (RASTER, LONGTEST...) were never on
+// MindServer, and a song can't be uploaded.
 void music_sync( void ) {
   if ( !app_need_net( "Sync" ) ) return;
-  struct Want { char id[9]; char title[40]; unsigned long when; };
   int room = JB_MAX - jb_total( );
-  if ( room <= 0 ) { msg_box( "Sync", "The song list is full (150 songs).  Delete some first.", "OK" ); return; }
+  if ( room < 0 ) room = 0;
   if ( room > 40 ) room = 40;                          // per sync; the next one fetches more
-  Want *want = (Want *)malloc( sizeof( Want ) * room );
-  if ( !want ) { msg_box( "Sync", "Not enough memory.", "OK" ); return; }
+  MSync m;
+  m.nwant = m.have = m.more = 0; m.room = room;
+  m.want = (MWant *)malloc( sizeof( MWant ) * ( room ? room : 1 ) );
+  if ( !m.want ) { msg_box( "Sync", "Not enough memory.", "OK" ); return; }
+  IdSet del;
+  del.seg = 0;
   busy_begin( "Sync songs", "Asking for the song list..." );
-  int nwant = 0, have = 0, more = 0, st, cancelled = 0;
-  if ( http_open( cfg.server, cfg.port, "GET", "/music/list", 0, 0, 0 ) ) st = NET_ERROR;
-  else while ( ( st = http_headers( ) ) == NET_AGAIN ) if ( kbd_get( ) == K_ESC ) { cancelled = 1; break; }
+  int st = app_get_lines( "/music/list", m_list_line, &m );
   if ( st == 200 ) {
-    static char line[ 120 ];
-    for ( ;; ) {
-      int rc = http_line( line, sizeof( line ) );
-      if ( rc == NET_AGAIN ) { if ( kbd_get( ) == K_ESC ) { cancelled = 1; break; } continue; }
-      if ( rc != 1 ) { if ( rc != NET_DONE ) st = rc; break; }
-      Want w;
-      char stamp[16];
-      unsigned secs;
-      int k = 0;
-      if ( sscanf( line, "%8s %15s %u %n", w.id, stamp, &secs, &k ) < 3 ) continue;
-      w.when = jb_when_parse( stamp );
-      str_copy( w.title, line + k, sizeof( w.title ) );
-      if ( music_have( w.id ) ) have++;
-      else if ( nwant < room ) want[ nwant++ ] = w;
-      else more++;
-    }
+    busy_text( "Asking what was deleted on MindServer..." );
+    st = app_fetch_deleted( &del, "music" );
   }
-  http_close( );
-  if ( cancelled || st != 200 ) {
-    busy_end( ); free( want );
-    if ( cancelled ) app_status( "Sync cancelled." );
-    else msg_box( "Sync", st == 404 ? "This MindServer has no music yet (update it)." : st > 0 ? "MindServer refused the list." : net_error( ), "OK" );
+  busy_end( );
+  if ( st != 200 ) {
+    ids_free( &del ); free( m.want );
+    if ( st == APP_CANCELLED ) app_status( "Sync cancelled." );
+    else msg_box( "Sync", st == 404 ? "This MindServer has no music yet (update it)." : app_sync_error( st ), "OK" );
     return;
   }
-  int got = 0, failed = 0;
-  for ( int i = 0; i < nwant; i++ ) {
+  int nDel = 0;
+  for ( int i = 0; i < jb_count( ); i++ ) if ( ids_has( &del, jb_song( i )->file ) ) nDel++;
+  int removed = 0, failed = 0;
+  if ( nDel ) {
+    char q[200];
+    sprintf( q, "%d song%s here %s deleted on MindServer (or replaced by a newer version).  Delete %s here too?",
+             nDel, nDel == 1 ? "" : "s", nDel == 1 ? "was" : "were", nDel == 1 ? "it" : "them" );
+    if ( msg_box( "Sync songs", q, "Delete|Keep" ) == 1 ) {
+      for ( int i = jb_count( ) - 1; i >= 0; i-- )            // backwards: jb_delete moves the rest up
+        if ( ids_has( &del, jb_song( i )->file ) ) { if ( jb_delete( i ) ) failed++; else removed++; }
+    }
+  }
+  ids_free( &del );
+  busy_begin( "Sync songs", "Downloading..." );
+  int got = 0;
+  for ( int i = 0; i < m.nwant; i++ ) {
     char msg[70];
-    sprintf( msg, "Song %d of %d: %.40s", i + 1, nwant, want[i].title );
+    sprintf( msg, "Song %d of %d: %.40s", i + 1, m.nwant, m.want[i].title );
     busy_text( msg );
-    if ( music_download( want[i].id, want[i].title, want[i].when ) ) {
+    if ( music_download( m.want[i].id, m.want[i].title, m.want[i].when ) ) {
       failed++;
       if ( !strcmp( net_error( ), "Cancelled" ) ) break;
     }
     else got++;
   }
-  free( want );
+  free( m.want );
   busy_end( );
   music_rescan( );
-  note( "Sync: %d new, %d already here%s%s", got, have, failed ? ", some failed" : "", more ? ".  Sync again for more" : "" );
+  note( "Sync: %d new, %d deleted, %d already here%s%s", got, removed, m.have, failed ? ", some failed" : "",
+        m.more ? ".  Sync again for more" : "" );
   music_draw( );
 }
 

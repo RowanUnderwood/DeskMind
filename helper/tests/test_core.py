@@ -122,10 +122,46 @@ def test_store():
         assert tpi.parse(st.tpi_bytes(id_, scga)).title == "CGA logo"
         assert tpi.parse(st.tpi_bytes(id_)).mode == "640"          # its own mode is untouched
         assert [m["id"] for m in st.list()] == [id_]
+        data = st.tpi_bytes(id_)
         st.delete(id_)
         assert not st.exists(id_) and st.list() == []
-        assert not os.listdir(tmp), os.listdir(tmp)
+        assert os.listdir(tmp) == ["deleted.tomb"], os.listdir(tmp)      # only the deletion record is left
+        assert st.deleted.ids() == [id_]
+        st.import_tpi(data)                                                # the Tandy uploads it again
+        assert st.exists(id_) and st.deleted.ids() == []
         print("store ok")
+
+
+def test_tombstones():
+    """Deletion records: newest first, re-adding moves an ID to the front, a comeback clears it, the
+    list is capped, and chats and songs record their deletions too (GET /deleted)."""
+    from mindserver.chat import ChatStore
+    from mindserver.music import MusicStore
+    from mindserver.store import Tombstones
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Tombstones(tmp, limit=3)
+        for i in "ABCD":
+            t.add(i * 8)
+        assert t.ids() == ["DDDDDDDD", "CCCCCCCC", "BBBBBBBB"], t.ids()        # capped at 3, newest first
+        t.add("bbbbbbbb")
+        assert t.ids() == ["BBBBBBBB", "DDDDDDDD", "CCCCCCCC"]
+        t.discard("DDDDDDDD")
+        t.discard("12345678")                                                 # unknown: no error
+        assert Tombstones(tmp).ids() == ["BBBBBBBB", "CCCCCCCC"]              # read back from the file
+        cs = ChatStore(os.path.join(tmp, "chats"))
+        chat = cs.new("hello")
+        cs.save(chat)
+        assert [c["id"] for c in cs.list()] == [chat["id"]]                  # deleted.tomb isn't a chat
+        cs.delete("99999999")                                                 # never existed: not recorded
+        cs.delete(chat["id"])
+        assert cs.deleted.ids() == [chat["id"]] and cs.list() == []
+        cs.save(chat)                                                         # the Tandy syncs it back
+        assert cs.deleted.ids() == []
+        ms = MusicStore(os.path.join(tmp, "music"))
+        sid = ms.add(b"T3P1", b"", b"", {"title": "Tune"})
+        ms.delete(sid)
+        assert ms.deleted.ids() == [sid]
+    print("tombstones ok")
 
 
 def test_title():
@@ -222,6 +258,24 @@ def test_transcript():
     assert back["messages"][0]["image"] == "11223344" and back["messages"][0]["text"] == "Draw me a cat"
     assert back["messages"][1]["text"] == "Here you go!\nA second line."
     assert back["messages"][1]["drawn"] == [{"id": "AABBCCDD", "title": "A cat"}]
+    # The title travels as a leading !T line (a MindServer rename reaches the Tandy)
+    assert t.startswith("!T t\n>U\n") and back["title"] == "t"
+    old = ChatStore.from_transcript("0A0B0C0D", t.split("\n", 1)[1])      # DeskMind 0.10: no !T line
+    assert old["title"] == "Draw me a cat" and old["titled"] is False
+    # An upload keeps the server's richer messages where they match, and its title when none is sent
+    server = {"id": "0A0B0C0D", "title": "Renamed", "created": "2026-01-01T00:00:00", "updated": "x",
+              "messages": [{"role": "user", "text": "Draw me a cat", "image": "11223344"},
+                           {"role": "assistant", "text": "Here you go!\nA second line.",
+                            "drawn": [{"id": "AABBCCDD", "title": "A cat", "prompt": "a cat, oil paint"}],
+                            "tools": [{"name": "web_search", "args": {}, "summary": "s"}]}]}
+    up = ChatStore.from_transcript("0A0B0C0D", t.split("\n", 1)[1] + ">U\nAnd a dog\n")
+    merged = ChatStore.merge_upload(server, up)
+    assert merged["title"] == "Renamed" and merged["created"] == "2026-01-01T00:00:00" and "titled" not in merged
+    assert merged["messages"][1]["drawn"][0]["prompt"] == "a cat, oil paint" and merged["messages"][1]["tools"]
+    assert merged["messages"][2] == {"role": "user", "text": "And a dog"}
+    up = ChatStore.from_transcript("0A0B0C0D", "!T New name\n>U\nDraw me a dog\n")
+    merged = ChatStore.merge_upload(server, up)
+    assert merged["title"] == "New name" and merged["messages"] == [{"role": "user", "text": "Draw me a dog"}]
     print("transcript ok")
 
 
@@ -431,7 +485,8 @@ def test_tool_reply():
             eng.config, eng.store, eng.music = Config(os.path.join(tmp, "s.json")), None, None
             eng.chats, eng.qwen, eng.search = ChatStore(os.path.join(tmp, "chats")), qwen, FakeSearch()
             eng.drawn = []
-            eng._draw = lambda chat, amsg, prompt, emit, enh, mode: eng.drawn.append(prompt)
+            eng._draw = lambda chat, amsg, prompt, emit, enh, mode, extra=None: eng.drawn.append(prompt)
+            eng.latent_available = lambda: False        # latentexplore may really be running on this PC
             return eng
 
         q = FakeQwen([("Let me check.", [{"id": "c1", "name": "web_search", "args": {"query": "f1 winner"}}]),
@@ -465,7 +520,108 @@ def test_tool_reply():
         assert eng.drawn == ["a boat"] and q.requests[-1][1] is None
         assert "<draw>" in q.requests[-1][0][0]["content"]
         assert [m["role"] for m in chat["messages"]] == ["user", "assistant"], chat["messages"]
+
+        # random_picture: offered only while latentexplore is up; latentexplore's prompt is drawn unenhanced
+        import mindserver.chat as CH
+        q = FakeQwen([("A surprise coming up!", [{"id": "r1", "name": "random_picture", "args": {"theme": "a  fox"}}])])
+        eng, lines, got = engine(q), [], []
+        eng.latent_available = lambda: True
+        eng._draw = lambda chat, amsg, prompt, emit, enh, mode, extra=None: got.append((prompt, enh, extra))
+        old = CH.random_prompt
+        CH.random_prompt = lambda url, theme, timeout: (f"fixed {theme}", f"raw {theme}")
+        try:
+            eng.reply(None, "surprise me with a fox", None, lines.append)
+        finally:
+            CH.random_prompt = old
+        assert {t["function"]["name"] for t in q.requests[0][1]} == {"draw_picture", "random_picture", "web_search", "read_page"}
+        assert "random_picture" in q.requests[0][0][0]["content"]          # random_chat.txt is in the system prompt
+        assert got == [("fixed a fox", False, {"tool": "random_picture", "random": "raw a fox", "theme": "a fox"})], got
+        assert "S randomizing" in lines and lines[-1] == "D", lines
+
+        # latentexplore fails: an E line, no drawing
+        q = FakeQwen([("Here you go.", [{"id": "r2", "name": "random_picture", "args": {}}])])
+        eng, lines = engine(q), []
+        eng.latent_available = lambda: True
+
+        def boom(url, theme, timeout):
+            raise CH.LatentError("latentexplore is not reachable (ConnectError)")
+        CH.random_prompt, old = boom, CH.random_prompt
+        try:
+            eng.reply(None, "random picture", None, lines.append)
+        finally:
+            CH.random_prompt = old
+        assert eng.drawn == [] and any(ln.startswith("E Random picture failed") for ln in lines), lines
     print("tool reply ok")
+
+
+def test_latent():
+    """latent.random_prompt against a fake latentexplore: the requests match api.md's Random + Auto-fix recipe."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from mindserver.latent import LatentError, random_prompt, template
+    from mindserver.tools import replay
+
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append((self.path, body))
+            if self.path == "/api/prompt":
+                out = {"seed": "1", "prompts": [body["template"].replace("{#suggestion}", "moon  , fog")]}
+            elif body["prompt"].startswith("boom"):
+                self.send_response(502)
+                self.end_headers()
+                self.wfile.write(b'{"error":"NInfer is not running"}')
+                return
+            else:
+                out = {"text": "A fixed " + body["prompt"]}
+            data = json.dumps(out).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        fixed, raw = random_prompt(url)
+        assert raw == "moon , fog" and fixed == "A fixed moon , fog", (fixed, raw)
+        p, b = seen[0]
+        assert p == "/api/prompt" and b["template"] == "{#suggestion}" and b["count"] == 1
+        assert b["settings"] == {"includeAdult": False, "mode": "Plain", "provider": "comfy-local",
+                                 "providerParams": {"comfy-local": {"comfyWorkflow": "krea2"}},
+                                 "autoAddFx": False, "autoAddArtists": False}
+        assert seen[1] == ("/api/rewrite", {"providerId": "ninfer", "prompt": "moon , fog", "mode": "fix"})
+        random_prompt(url, "a {red} fox,")
+        assert seen[2][1]["template"] == "a red fox, {#suggestion}"
+        assert "main subject of the picture must be a red fox" in seen[3][1]["system"]
+        assert "system" not in seen[1][1]                                   # no theme: the built-in Auto-fix
+        try:
+            random_prompt(url, "boom")
+            assert False, "502 must raise"
+        except LatentError as e:
+            assert "502" in str(e) and "NInfer is not running" in str(e)
+    finally:
+        srv.shutdown()
+    try:
+        random_prompt("http://127.0.0.1:9", timeout=1)
+        assert False
+    except LatentError as e:
+        assert "not reachable" in str(e)
+    assert template("") == "{#suggestion}"
+    # History: a random picture is replayed as a random_picture call, not as draw_picture
+    h = replay("Surprise!", [{"id": "A", "title": "Moon", "prompt": "p", "tool": "random_picture", "theme": "fox"}],
+               [], [], lambda d: d["prompt"])
+    assert h[0]["tool_calls"][0]["function"]["name"] == "random_picture"
+    assert json.loads(h[0]["tool_calls"][0]["function"]["arguments"]) == {"theme": "fox"}
+    print("latent ok")
 
 
 if __name__ == "__main__":
@@ -475,6 +631,7 @@ if __name__ == "__main__":
     test_tpi_cga()
     test_prompts_cga()
     test_store()
+    test_tombstones()
     test_title()
     test_screen_shot()
     test_text_stream()
@@ -482,6 +639,7 @@ if __name__ == "__main__":
     test_history()
     test_tool_history()
     test_tool_reply()
+    test_latent()
     test_transcript()
     test_music_splitter()
     test_music_transcript()

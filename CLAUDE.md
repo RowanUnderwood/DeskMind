@@ -49,7 +49,15 @@ rows in the parent's `games.csv` (source `OWN`, recipe field `home="DESKMIND"`).
 | `tools\mtcp\` | mTCP source 2025-01-10 (GPLv3). **Read-only**: the DOS build compiles it in place, objects go to `dos\obj\` |
 | `tools\dl\` | Downloaded archives |
 | `Labtext2midi\` | Music: `worker\` (tracked: MIDI-GPT worker, recipes, T3 compiler), `MIDI-GPT\` (upstream clone + venv + model, git-ignored), `AGENTS.md`, `DESKMIND-MUSIC-DESIGN.md` |
-| `dos\res\` | Files installed next to DESKMIND.EXE: `MODEM.T3` (made by `tools\make_modem.py`), `MUSIC\RASTER.T3` + `SONGS.LST` |
+| `dos\res\` | Files installed next to DESKMIND.EXE: `MODEM.T3` (made by `tools\make_modem.py`), `MUSIC\RASTER.T3` + `SONGS.LST`, `HELP.TXT` (F1 help pages) |
+
+## Help pages: keep them current
+
+**Whenever a DeskMind feature is added or changed, update `dos\res\HELP.TXT`** (the F1 pages Start, Chat, Pictures,
+Music, Settings), and keep `dos\README.TXT` and `README.md` in step. Format: `@PAGE <name>` starts a page (a button;
+at most 8 pages, 15-character names), `# ` starts a heading, lines of at most 74 columns, CRLF, each page under
+8,192 bytes (`scr_help.cpp` cuts the rest). New keys, menu items, settings or chat abilities all belong there.
+Install the changed HELP.TXT on the card with the EXE (`C:\DESKMIND\HELP.TXT`).
 
 ## Building
 
@@ -399,6 +407,54 @@ in 10.1 s on the 4090. NInfer answers as model `qwen3.8-27b`.
     expected). mindserver.log: 74 requests on consecutive client ports and no repeated request key, so **no retry
     happened**: the fix is in place but its retry paths are still unexercised on real hardware. To spot retries
     later: a gap in the client port sequence in mindserver.log, "again (a retry)" lines, or NET.LOG on the Tandy.
+- **0.11.0 (2026-11-26): latentexplore, random pictures, Chats tab, two-way sync, F1 Help.**
+  - **latentexplore** (`H:\latentexplore`, "Random AI Prompt Local", a Tauri desktop app; its Node backend on 4173): config
+    section `latent` (url, bat, exe_name, tool, timeout). Services row "latent" (`check_latent` = `GET /api/manage/ping`
+    -> `{"ok":true}`; start = `cmd /c call launch-desktop.bat`, which `start`s the exe; stop = `taskkill /IM "Random AI Prompt
+    Local.exe" /T /F`: no shutdown endpoint, killing the exe's job ends its Node child; the confirm says it closes the window).
+    START-MINDSERVER starts it unless 4173 answers; STOP-MINDSERVER and "Shut down all" close it. It never starts its own
+    helpers (NInfer 1234 / ComfyUI 8190, 8191), so no conflict. If 4173 was taken it uses a random port: set `latent.url`.
+  - **`random_picture(theme?)` tool** (`latent.py`, api.md "Random toggle and Auto-fix"): `POST /api/prompt` with
+    `template` `{#suggestion}` or `<theme>, {#suggestion}` and the Krea provider context (comfy-local/krea2, no fx/artists,
+    no adult), then `POST /api/rewrite {providerId: ninfer, mode: fix}` (same NInfer). **Only the prompt** comes from
+    latentexplore: `chat._random` draws it with MindServer's own ComfyUI job (`_draw(..., enhance=False, extra)`), so
+    the drawn entry gets `tool: random_picture`, `random` (raw prompt), `theme`; `tools.replay` replays it as that tool.
+    Offered only while latentexplore answers (`ChatEngine.latent_available`, a ping per reply); prompt
+    `prompts\random_chat.txt`; stream status `S randomizing` (DeskMind: "Inventing a random picture..."). A draw_picture in
+    the same reply wins (one picture per reply). **Live finding:** plain Auto-fix dropped the theme ("a lighthouse" became a
+    portrait); with a theme we send latentexplore's own REWRITE_SYSTEM text (copied into `latent.FIX_SYSTEM`) plus "the main
+    subject must be <theme>": 3/3 kept it. Random + fix take ~2.5 s.
+  - **Tombstones:** `store.Tombstones` (`deleted.tomb` in each store folder, not .json: the stores list .json files;
+    `<ID> <iso time>` lines, newest 2000). Store/ChatStore/MusicStore `delete()` record existing IDs (music: also replaced
+    revisions and dropped sketches); `import_tpi` and `ChatStore.save` clear an ID that comes back. `GET /deleted?kind=img|chat|music`.
+  - **Transcripts** start with `!T <title>` (DeskMind < 0.11 skips lines before the first message). `from_transcript`
+    reads it; `ChatStore.merge_upload` (used by `/chat/<id>/sync`) keeps the server's richer copy of matching messages
+    (prompts, search results, music details the transcript drops) and the server title when no `!T` came. `POST /chat/<id>/title`.
+  - **Chats tab** (`gui.ChatsTab`): search (title + text), transcript in a QTextBrowser with Tandy-look thumbnails
+    (`thumb:<id>` resources; missing ones labelled), click -> `GalleryTab.select`, Rename, Delete (tombstone), Export .md
+    (`chat_markdown`). Refreshes when the tab is shown.
+  - **DOS sync** (`app_get_lines`, `IdSet` in exact DOS blocks, `app_fetch_deleted`; a 404 = old MindServer = unknown,
+    then nothing is judged "only here"). Pictures and Chat: items only on the Tandy -> one question "Upload|Delete here|
+    Leave" (deletions before tombstones existed look like this once), tombstoned items -> "Delete|Keep". Music: only
+    tombstoned songs are deleted; Tandy-only songs (bundled RASTER/LONGTEST) always stay. Chat sync downloads chats missing
+    here, longer on the server or renamed (local `!T` differs, or without `!T` the server title isn't a prefix of the first
+    user line), sends chats longer here, only the server's newest 100; reloads/clears the open chat afterwards.
+  - **F1 Help** (`scr_help.cpp`, screen `SCR_HELP`, `CMD_BACK` returns to the previous screen; Esc too). HELP.TXT pages,
+    one DOS block (~12.5K: buttons, index, line table, 8K page text) only while open, freed when leaving the screen.
+    Contextual page (Chat/Pictures/Music, else Start). See "Help pages: keep them current" above.
+  - **Memory:** DGROUP 63,360 -> 63,248 bytes (two static line buffers became stack buffers; DGROUP has ~2.2K left, so new
+    buffers go on the stack or in DOS blocks). Load image 234,992 -> 244,336 (+9.3K): expect ~136K largest block at a
+    W-boot start (was 145K). Sync takes up to 2 x 16K (ID sets) + the chat list 16.8K temporarily.
+  - **Tests:** `test_core` (latent fake server, random tool reply, tombstones, transcript title/merge). Live private
+    MindServer: random picture end to end + /deleted + /chat/title. 86Box SL/2 with `tests\sync_server.py` (private
+    MindServer on 8291 with seeded temp stores) and the **emulator-only** `dos\spike\keyplan.c` (KEYPLAN: types scheduled
+    BIOS keys while an unmodified program runs; build `wcl -ms -0 -bt=dos`; never on the card): Help pages, all three
+    syncs (download, upload, delete, rename, bundled song kept), second sync idempotent. 86Box must run outside the
+    command sandbox on this PC (sandboxed launches exit at once). Real TL/3: TESTING.md round 11.
+  - **On the card 2026-11-26** (backups `..\backup\D62_500M_2026-11-26_before/after-deskmind-0110.img`): only
+    `DESKMIND\DESKMIND.EXE`, `README.TXT` and the new `HELP.TXT`; fsck, 7z t, 8.3 check, full extract-diff and the
+    byte compare passed. MindServer on the PC must be restarted for the new endpoints (an old one makes the syncs skip
+    "only here"/deletes, see the 404 rule).
 - **Missing chat pictures (2026-10-04, chat DF21D117 / picture C7B1069D).** The server had the picture; the Tandy's download after the
   reply failed and was ignored, leaving a grey thumbnail and "Could not show this picture". Cause of that one failure unknown (no log, possibly WiFi),
   but `net.cpp` chose local ports with an **unseeded `rand()`**, so every run reused the same port sequence; now `next_port()` starts at

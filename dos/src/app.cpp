@@ -322,7 +322,7 @@ void app_about( void ) {
   r.h.ah = 0x48; r.w.bx = 0xFFFF; intdos( &r, &r );
   char ip[20] = "-";
   if ( app_net ) net_my_ip( ip );
-  sprintf( t, "DeskMind 0.10.1 for the Tandy 1000 TL/3 and CGA PCs%s. Chat with Qwen, draw with Krea 2 and "
+  sprintf( t, "DeskMind 0.11.0 for the Tandy 1000 TL/3 and CGA PCs%s. Chat with Qwen, draw with Krea 2 and "
               "compose with MIDI-GPT through MindServer at %s:%u. This %s: %s. Free memory %uK, EMS %dK, "
               "slideshow %s. Built with Open Watcom and mTCP (GPLv3). "
               "Limits: the newest 500 pictures, 100 chats and 150 songs; a chat holds about 40,000 "
@@ -423,4 +423,100 @@ int app_pick_picture( const char *title, char *id9 ) {
   if ( r != 1 || ws[0].sel < 0 ) return 0;
   str_copy( id9, s_pick[ ws[0].sel ].id, 9 );
   return 1;
+}
+
+// ---------------------------------------------------------------- sync helpers
+
+int app_get_lines( const char *path, int ( *fn )( void *ctx, char *line ), void *ctx ) {
+  int st;
+  if ( http_open( cfg.server, cfg.port, "GET", path, 0, 0, 0 ) ) return NET_ERROR;
+  while ( ( st = http_headers( ) ) == NET_AGAIN )
+    if ( kbd_get( ) == K_ESC ) { http_close( ); return APP_CANCELLED; }
+  if ( st == 200 ) {
+    char line[ 130 ];                              // on the stack: the near data segment is nearly full
+    for ( ;; ) {
+      int rc = http_line( line, sizeof( line ) );
+      if ( rc == NET_AGAIN ) { if ( kbd_get( ) == K_ESC ) { st = APP_CANCELLED; break; } continue; }
+      if ( rc != 1 ) { if ( rc != NET_DONE ) st = rc; break; }
+      if ( fn( ctx, line ) ) break;
+    }
+  }
+  http_close( );
+  return st;
+}
+
+const char *app_sync_error( int st ) {
+  static char t[60];
+  if ( st == APP_CANCELLED ) return "Sync cancelled.";
+  if ( st == APP_NO_MEMORY ) return "Not enough memory for the sync.";
+  if ( st > 0 ) { sprintf( t, "MindServer answered %d to the sync.", st ); return t; }
+  return net_error( );
+}
+
+static char far *ids_at( const IdSet *s, unsigned i ) {
+  return (char far *)MK_FP( s->seg, 0 ) + i * 8u;
+}
+
+int ids_init( IdSet *s, unsigned max ) {
+  s->n = 0; s->max = max; s->full = 0; s->seg = 0;
+  unsigned seg;
+  if ( _dos_allocmem( (unsigned)( ( (unsigned long)max * 8ul + 15ul ) >> 4 ), &seg ) ) return 1;
+  s->seg = seg;
+  return 0;
+}
+
+static void id_upper( char *out9, const char far *id ) {
+  for ( int i = 0; i < 8; i++ ) {
+    char c = id[i];
+    out9[i] = ( c >= 'a' && c <= 'z' ) ? (char)( c - 32 ) : c;
+  }
+  out9[8] = 0;
+}
+
+void ids_add( IdSet *s, const char *id ) {
+  if ( !s->seg || strlen( id ) < 8 ) return;
+  if ( s->n >= s->max ) { s->full = 1; return; }
+  char u[9];
+  id_upper( u, id );
+  _fmemcpy( ids_at( s, s->n++ ), u, 8 );
+}
+
+static int cmp_id8( const void *a, const void *b ) { return memcmp( a, b, 8 ); }
+
+void ids_sort( IdSet *s ) {
+  if ( s->seg && s->n > 1 ) qsort( MK_FP( s->seg, 0 ), s->n, 8, cmp_id8 );
+}
+
+int ids_has( const IdSet *s, const char *id ) {
+  if ( !s->seg || !s->n ) return 0;
+  char u[9];
+  id_upper( u, id );
+  int lo = 0, hi = (int)s->n - 1;
+  while ( lo <= hi ) {
+    int mid = ( lo + hi ) / 2;
+    int c = _fmemcmp( u, ids_at( s, (unsigned)mid ), 8 );
+    if ( !c ) return 1;
+    if ( c < 0 ) hi = mid - 1; else lo = mid + 1;
+  }
+  return 0;
+}
+
+void ids_free( IdSet *s ) {
+  if ( s->seg ) _dos_freemem( s->seg );
+  s->seg = 0; s->n = 0;
+}
+
+static int add_id_line( void *ctx, char *line ) {
+  ids_add( (IdSet *)ctx, line );
+  return 0;
+}
+
+int app_fetch_deleted( IdSet *s, const char *kind ) {
+  if ( ids_init( s, 2000 ) ) return APP_NO_MEMORY;
+  char path[40];
+  sprintf( path, "/deleted?kind=%s", kind );
+  int st = app_get_lines( path, add_id_line, s );
+  if ( st == 404 ) { s->n = 0; s->full = 1; return 200; }      // MindServer before deletion records
+  ids_sort( s );
+  return st;
 }

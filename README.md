@@ -34,10 +34,10 @@ Tandy (boot W) --WiFi, HTTP port 8286--> MindServer (this PC)
 
 | Command | What it starts |
 |---|---|
-| `START-MINDSERVER.bat` | NInfer (Qwen), ComfyUI (Krea 2), the music worker (MIDI-GPT) and MindServer, each in its own window |
+| `START-MINDSERVER.bat` | NInfer (Qwen), ComfyUI (Krea 2), the music worker (MIDI-GPT), latentexplore and MindServer, each in its own window |
 | `START-MINDSERVER.bat noqwen` | ComfyUI, the music worker and MindServer. Pictures and songs work, chat doesn't |
 | `START-MINDSERVER.bat server` | MindServer only (Dither Lab, tests) |
-| `STOP-MINDSERVER.bat` | Stops them all |
+| `STOP-MINDSERVER.bat` | Stops them all (it closes the latentexplore window too) |
 
 A service that already answers is not started twice.
 
@@ -54,14 +54,22 @@ names this PC's address. Create can still draw your prompt as typed, without Qwe
 (chosen by its UUID) in the Labtext2midi Python environment. The model loads in about a second; a song takes 3 to 6 seconds.
 Without it, DeskMind still plays the songs it has, but nothing new can be composed.
 
+**latentexplore** (`H:\latentexplore\launch-desktop.bat`, the "Random AI Prompt Local" desktop app, API on
+http://127.0.0.1:4173) invents the prompts for chat's random pictures: its Random generator with the Krea 2 context, then its
+Auto-fix through the same NInfer. MindServer draws the result with its own ComfyUI, so latentexplore's own ComfyUI helpers
+(ports 8190/8191) are not needed, and it never starts them. If port 4173 was taken when it started, it picks another port
+(shown in its Providers tab); set `latent.url` in `helper\settings.json` to match, or the Services light stays red.
+Stopping it in MindServer closes its window.
+
 ### The MindServer window
 
 | Tab | What it's for |
 |---|---|
-| **Services** | Status lights for NInfer, ComfyUI, the music worker and MindServer, start/stop buttons, the Qwen model choice and the model running now, the log, and which Tandy is connected |
+| **Services** | Status lights for NInfer, ComfyUI, the music worker, latentexplore and MindServer, start/stop buttons, the Qwen model choice and the model running now, the log, and which Tandy is connected |
 | **Generation** | Workflow dropdown (any ComfyUI API-format workflow in `helper\workflows\`: Krea 2 Turbo, Krea 2 fine V5), its settings (steps, picture size, LoRA; remembered per workflow) and a test generation. The chosen workflow is used for everything, including Create and chat drawings on the Tandy |
 | **Dither Lab** | Try dithering settings on any picture: the original beside the Tandy version at the right shape, plus a pixel zoom. Save the settings as the default |
 | **Gallery** | The pictures MindServer holds |
+| **Chats** | The saved chats: search titles and messages, read a chat with its pictures (click one to open it in the Gallery), rename, delete, export as Markdown. A rename reaches the Tandy on its next Chat > Sync; a delete makes that sync delete the Tandy's copy |
 | **Music** | The songs MindServer holds: play the preview (made from the exact register stream the Tandy plays), rename, delete, and compose one from a description |
 | **AI** | Qwen settings (including tool calls and web search on/off) and the instruction texts in `helper\prompts\*.txt`: chat, the tool/search/music parts added to it, prompt improvement and picture questions |
 | **Tandy** | Port, optional token, and the 16-colour palette |
@@ -108,6 +116,7 @@ itself, and on the Tandy `DESKMIND /CGA` (or `SLIDES /CGA`) tries it out.
 
 | Key | |
 |---|---|
+| **F1** | Help: pages about starting, Chat, Pictures, Music and Settings (the page for the screen you are on). Also DeskMind menu > Help |
 | **F2** Chat, **F3** Create, **F4** Gallery, **F5** Settings, **F6** Slideshow, **F7** Music | Switch screens |
 | **F8** | Stop the music |
 | **F10** or **Alt + first letter** | Menus (DeskMind, Chat, Pictures, Music) |
@@ -123,6 +132,9 @@ Everything also works with the mouse (CuteMouse must be loaded).
 - Type and press **Enter** (or Send). The reply streams in. **PgUp/PgDn**, the arrow keys and the scroll bar scroll.
 - **Ask for a picture in plain words** ("draw a castle at sunset"). Qwen draws it, and the thumbnail appears in the chat.
   **Click a thumbnail** to see it full screen.
+- **Ask for a random picture** ("surprise me with a random picture", "a random picture of a dragon"). latentexplore on the PC
+  invents the idea (its Random generator, then Auto-fix by Qwen), keeping the subject you named, and Krea 2 draws it. Offered
+  only while latentexplore runs.
 - **Ask for music** ("make a fast cracktro tune for the space pictures", "a slow spooky song"). Qwen asks the composer
   on the PC for a song, and a few seconds later a **song card** (♪ title) appears and the song starts playing.
   **Click the card** to play or stop it. Songs are also in the Music screen (F7). Qwen can't hear the songs; it tells you
@@ -134,6 +146,9 @@ Everything also works with the mouse (CuteMouse must be loaded).
 - **Picture** attaches a gallery picture to your next message, so you can ask about it ("what's in this picture?"). Qwen sees both the
   original and the 16-colour version. It keeps the latest picture in mind for follow-up questions.
 - **Chats** lists the chats saved on this Tandy (newest first) to reopen or delete. **New** starts a fresh chat.
+- **Chat menu > Sync from server** makes the Tandy's chats match MindServer: chats made on the PC, longer there or renamed in
+  the Chats tab are downloaded; chats longer on the Tandy are sent; chats deleted on MindServer are deleted here (it asks
+  first). Chats only on the Tandy can be uploaded, deleted or left alone. Only MindServer's newest 100 chats are fetched.
 - Every chat is saved as `C:\DESKMIND\CHATS\<id>.TCH` after each reply, and MindServer keeps a copy.
 - **Long chats:** when a chat is nearly full, a notice says so. When it's full, Send offers **Continue**, which hides the older
   messages (they stay saved) and goes on, or **New**. A long chat always reopens at its newest part, with a note at the top.
@@ -156,7 +171,10 @@ Everything also works with the mouse (CuteMouse must be loaded).
   **Everywhere** removes it from MindServer too. On a Tandy that also runs `/CGA`, **Everywhere** and **Rename** also change the copy in the other mode's
   folder (`PICS` or `PICSCGA`). Other PCs keep their own copies; a delete never reaches them.
 - **Ask Qwen** opens Chat with the picture attached.
-- **Sync** downloads the pictures MindServer has and the Tandy doesn't (e.g. ones made in the Dither Lab).
+- **Sync** (also Pictures menu > Sync from server) makes the gallery match MindServer: it downloads the pictures MindServer
+  has and the Tandy doesn't, and deletes here the ones deleted on MindServer (it asks first). Pictures only on the Tandy can
+  be uploaded, deleted or left alone. MindServer records each deletion (`deleted.tomb` in its picture, chat and music
+  folders); deletions from before MindServer recorded them show up as "only on the Tandy" once.
 - **Slideshow** starts with the selected picture.
 
 ### Music (F7)
@@ -172,7 +190,7 @@ something plays.
 | **Random** | Random songs, one after another |
 | **Stop** | Stop the music |
 | **Rename** / **Delete** | Change the title, or delete the song (**Everywhere** = on MindServer too) |
-| **Sync** | Download the songs MindServer has and this Tandy doesn't |
+| **Sync** | Download the songs MindServer has and this Tandy doesn't, and delete here the ones deleted or replaced on MindServer (asks first). Songs only on the Tandy (like Raster Rush) stay |
 | **Compose** | Go to Chat with "Compose a song:" typed in: describe it and press Enter |
 | **Revise...** | A new version of the selected song. Untick the parts that should get new notes (tune, accompaniment, bass); the ticked ones stay note for note. Drums, tempo, key and length change with the buttons in the dialog |
 | **Undo** | Back to the version before the last revision |
