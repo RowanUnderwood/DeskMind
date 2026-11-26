@@ -62,7 +62,7 @@ class Store:
 
     def add(self, image: Image.Image, prompt: str, settings: D.DitherSettings, *,
             title: str | None = None, seed: int = 0, original_prompt: str = "",
-            source: str = "comfy") -> dict:
+            source: str = "comfy", model: str = "") -> dict:
         """Save an original image and build its TPI.  Returns the metadata."""
         with self.lock:
             id_ = self.new_id()
@@ -77,6 +77,8 @@ class Store:
                 "mode": settings.mode,
                 "source": source,
             }
+            if model:
+                meta["model"] = model           # the diffusion model (UNET) that made it
             self._write_meta(meta)
         self.build_tpi(id_, settings)
         return meta

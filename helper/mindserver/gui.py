@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 from . import dither as D
 from . import tpi
-from .comfy import ComfyClient, ComfyError, list_workflows
+from .comfy import ComfyClient, ComfyError, is_krea, list_unets, list_workflows
 from .config import HELPER_DIR, PROJECT_DIR, Config
 from .server import VERSION, MindServer
 from .services import ninfer_mismatch, ninfer_running
@@ -251,8 +251,18 @@ class GenerationTab(QWidget):
         self.workflow.setToolTip("API-format workflows in helper\\workflows. Steps, size and LoRA are kept per workflow.\n"
                                  "The choice applies to everything: this tab, Create on the Tandy and drawings in chat.")
         reload_wf = QPushButton("Reload list")
+        reload_wf.setToolTip("Read the workflows folder and ComfyUI's model list again")
         reload_wf.clicked.connect(self.load_workflows)
         wrow = QHBoxLayout(); wrow.addWidget(self.workflow, 1); wrow.addWidget(reload_wf)
+        self.model = QComboBox()
+        self.model.setToolTip("The diffusion model (UNET) for this workflow, from ComfyUI's list. Steps, size and LoRA\n"
+                              "are kept per model. Applies everywhere: this tab, Create on the Tandy and chat drawings.")
+        self.all_models = QCheckBox("Show all")
+        self.all_models.setToolTip("Also list non-Krea2 models. They don't fit the Krea2 workflows\n"
+                                   "(Krea2 text encoder, Qwen image VAE), so ComfyUI will most likely refuse them.")
+        self.all_models.toggled.connect(lambda _on: self.load_models())
+        mrow = QHBoxLayout(); mrow.addWidget(self.model, 1); mrow.addWidget(self.all_models)
+        self.unets = None                       # ComfyUI's UNET list (None: ComfyUI didn't answer)
         self.wf_note = QLabel(""); self.wf_note.setWordWrap(True); self.wf_note.setStyleSheet("color: #a60")
         self.steps = QSpinBox(); self.steps.setRange(1, 60)
         self.shortside = QSpinBox(); self.shortside.setRange(384, 2048); self.shortside.setSingleStep(64)
@@ -260,6 +270,7 @@ class GenerationTab(QWidget):
         self.lora_strength = QDoubleSpinBox(); self.lora_strength.setRange(0, 2); self.lora_strength.setSingleStep(0.1)
         f.addRow("URL", self.url)
         f.addRow("Workflow", wrow)
+        f.addRow("Model", mrow)
         f.addRow(self.wf_note)
         f.addRow("Steps", self.steps)
         f.addRow("Short side (px)", self.shortside)
@@ -297,12 +308,19 @@ class GenerationTab(QWidget):
         lay.addWidget(self.preview, 2)
         self.job_id = None
         self.shown_wf = None                    # workflow whose profile the fields show
+        self.shown_model = ""                   # and model ("" = the workflow's own)
+        self.default_unet = None                # the model the shown workflow file loads
         self.workflow.currentIndexChanged.connect(self.workflow_changed)
+        self.model.currentIndexChanged.connect(self.model_changed)
         self.load_workflows()
 
     def load_workflows(self):
-        """Fill the dropdown from helper/workflows (keeps the active one even if it isn't usable)."""
+        """Fill the dropdown from helper/workflows (keeps the active one even if it isn't usable),
+        and fetch ComfyUI's model list."""
         active = self.win.config["comfy"]["workflow"]
+        self.unets = list_unets(self.url.text().strip())
+        if self.unets is None:
+            log.info("ComfyUI didn't answer: the Model list shows only the workflow's own and the saved model")
         ok, bad = list_workflows()
         names = ok if active in ok else ok + [active]
         self.workflow.blockSignals(True)
@@ -315,16 +333,33 @@ class GenerationTab(QWidget):
             log.warning("workflow %s not usable: %s", name, why)
         self.show_profile(active)
 
+    def load_models(self):
+        """Fill the Model dropdown for the shown workflow: its own model first, then ComfyUI's
+        (Krea2 family unless Show all), plus the saved choice even when ComfyUI doesn't list it."""
+        chosen = self.win.config.comfy_model(self.shown_wf) if self.shown_wf else ""
+        if chosen == self.default_unet:
+            chosen = ""
+        names = [n for n in (self.unets or []) if n != self.default_unet
+                 and (self.all_models.isChecked() or is_krea(n))]
+        self.model.blockSignals(True)
+        self.model.clear()
+        self.model.addItem(f"Workflow default ({self.default_unet or 'no UNETLoader'})", "")
+        for n in names:
+            self.model.addItem(n, n)
+        if chosen and chosen not in names:
+            gone = self.unets is not None and chosen not in self.unets
+            self.model.addItem(chosen + ("  (not found in ComfyUI)" if gone else ""), chosen)
+        self.model.setCurrentIndex(max(0, self.model.findData(chosen)))
+        self.model.setEnabled(self.default_unet is not None)
+        self.model.blockSignals(False)
+        self.shown_model = self.model.currentData() or ""
+
     def show_profile(self, workflow: str):
-        """Put a workflow's steps/size/LoRA into the fields and say whether it can be used."""
-        p = self.win.config.comfy_profile(workflow)
-        self.steps.setValue(p["steps"])
-        self.shortside.setValue(p["shortside"])
-        self.lora_on.setChecked(p["lora_on"])
-        self.lora_strength.setValue(p["lora_strength"])
-        note, lora = "", False
+        """Put a workflow's (and its chosen model's) steps/size/LoRA into the fields and say whether it can be used."""
+        note, lora, self.default_unet = "", False, None
         try:
-            lora = ComfyClient(self.url.text().strip(), workflow).has_lora()
+            client = ComfyClient(self.url.text().strip(), workflow)
+            lora, self.default_unet = client.has_lora(), client.default_unet()
         except (OSError, ValueError, ComfyError) as e:
             note = f"Can't use this workflow: {e}"
         self.wf_note.setText(note)
@@ -333,6 +368,22 @@ class GenerationTab(QWidget):
         self.lora_strength.setEnabled(lora)
         self.lora_on.setToolTip("" if lora else "This workflow has no Power Lora Loader node")
         self.shown_wf = workflow
+        self.load_models()
+        self.show_fields()
+
+    def show_fields(self):
+        p = self.win.config.comfy_profile(self.shown_wf, self.shown_model)
+        self.steps.setValue(p["steps"])
+        self.shortside.setValue(p["shortside"])
+        self.lora_on.setChecked(p["lora_on"])
+        self.lora_strength.setValue(p["lora_strength"])
+
+    def model_changed(self, _index):
+        self.save()                             # keep the fields with the model they were shown for
+        self.shown_model = self.model.currentData() or ""
+        self.show_fields()
+        self.save()
+        log.info("model now %s", self.shown_model or f"the workflow's own ({self.default_unet})")
 
     def workflow_changed(self, _index):
         if self.shown_wf:
@@ -346,11 +397,12 @@ class GenerationTab(QWidget):
         c = self.win.config["comfy"]
         wf = self.shown_wf or c["workflow"]
         c.update(url=self.url.text().strip(), workflow=wf)
-        self.win.config.set_comfy_profile(wf, steps=self.steps.value(), shortside=self.shortside.value(),
-                                          lora_on=self.lora_on.isChecked(),
+        self.win.config.set_comfy_model(wf, self.shown_model)
+        self.win.config.set_comfy_profile(wf, self.shown_model, steps=self.steps.value(),
+                                          shortside=self.shortside.value(), lora_on=self.lora_on.isChecked(),
                                           lora_strength=round(self.lora_strength.value(), 2))
         self.win.config.save()
-        log.info("generation settings saved (%s)", wf)
+        log.info("generation settings saved (%s, model %s)", wf, self.shown_model or "from the workflow")
 
     def generate(self):
         self.save()
@@ -704,7 +756,8 @@ class GalleryTab(QWidget):
         m = self.win.server.store.meta(id_)
         self.info.setPlainText(
             f"ID: {m['id']}\nTitle: {m['title']}\nCreated: {m['created']}\nMode: {m.get('mode')}\n"
-            f"Seed: {m.get('seed')}\nSource: {m.get('source')}\n\nPrompt:\n{m['prompt']}\n\n"
+            f"Seed: {m.get('seed')}\nSource: {m.get('source')}\n"
+            + (f"Model: {m['model']}\n" if m.get("model") else "") + f"\nPrompt:\n{m['prompt']}\n\n"
             f"Original prompt:\n{m.get('original_prompt', '')}")
 
     def rename(self):

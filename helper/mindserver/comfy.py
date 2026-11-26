@@ -12,6 +12,8 @@ patched per request are found by role:
              or EmptyLatentImage              4:3 width/height from shortside
     lora     Power Lora Loader (rgthree)       lora_1 on/strength (optional)
     save     SaveImage                         filename_prefix DeskMind/dm
+    unet     UNETLoader feeding the KSampler's  unet_name (optional; the Generation tab's
+             model input                       Model dropdown, "" = the workflow's own)
 
 workflows/krea2_tandy.json is the user's Krea2 Turbo workflow with the
 SeedVR2 upscaler, VRAM-cleanup and comparer nodes removed;
@@ -79,6 +81,17 @@ def find_roles(wf: dict) -> dict:
     if not saves:
         raise ComfyError("no SaveImage node")
     roles["save"] = saves[0]
+    # The diffusion model: walk back from the sampler's model input (through LoRA loaders etc.).
+    link, seen = wf[samplers[0]]["inputs"].get("model"), set()
+    while isinstance(link, list) and link and link[0] in wf and link[0] not in seen:
+        nid = link[0]
+        seen.add(nid)
+        if wf[nid]["class_type"] == "UNETLoader":
+            roles["unet"] = nid
+            break
+        link = wf[nid]["inputs"].get("model")
+    if "unet" not in roles and len(of("UNETLoader")) == 1:
+        roles["unet"] = of("UNETLoader")[0]
     loras = of("Power Lora Loader (rgthree)")
     if loras and isinstance(wf[loras[0]]["inputs"].get("lora_1"), dict):
         roles["lora"] = loras[0]
@@ -99,6 +112,22 @@ def list_workflows() -> tuple[list[str], dict[str, str]]:
     return ok, bad
 
 
+def list_unets(url: str, timeout: float = 3) -> list[str] | None:
+    """Every diffusion model ComfyUI's UNETLoader offers, or None when ComfyUI doesn't answer."""
+    try:
+        r = httpx.get(url.rstrip("/") + "/object_info/UNETLoader", timeout=timeout)
+        names = r.json()["UNETLoader"]["input"]["required"]["unet_name"][0]
+        return [n for n in names if isinstance(n, str)]
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
+def is_krea(name: str) -> bool:
+    """Krea2-family models are the ones that fit the Krea2 workflows (krea2 CLIP, Qwen image VAE)."""
+    n = name.lower()
+    return "krea" in n and "flux" not in n      # flux1-krea-dev is a Flux model
+
+
 class ComfyClient:
     def __init__(self, url: str = "http://127.0.0.1:8188", workflow: str = "workflows/krea2_tandy.json"):
         self.url = url.rstrip("/")
@@ -115,6 +144,10 @@ class ComfyClient:
     def has_lora(self) -> bool:
         return "lora" in self.roles
 
+    def default_unet(self) -> str | None:
+        """The model the workflow file itself loads (None: no UNETLoader)."""
+        return self.template[self.roles["unet"]]["inputs"].get("unet_name") if "unet" in self.roles else None
+
     def alive(self) -> bool:
         try:
             return httpx.get(f"{self.url}/system_stats", timeout=2).status_code == 200
@@ -122,7 +155,9 @@ class ComfyClient:
             return False
 
     def build(self, prompt: str, seed: int | None = None, steps: int = 8, shortside: int = 768,
-              lora_on: bool = True, lora_strength: float = 1.0) -> tuple[dict, int]:
+              lora_on: bool = True, lora_strength: float = 1.0,
+              unet: str | None = None) -> tuple[dict, int]:
+        """A copy of the workflow with prompt, seed, steps, size, LoRA and (if given) model filled in."""
         wf = copy.deepcopy(self.template)
         r = self.roles
         if seed is None or seed < 0:
@@ -139,6 +174,8 @@ class ComfyClient:
         else:
             size["inputs"].update(width=shortside * 4 // 3 // 8 * 8, height=shortside // 8 * 8)
         wf[r["save"]]["inputs"]["filename_prefix"] = SAVE_PREFIX
+        if unet and "unet" in r:
+            wf[r["unet"]]["inputs"]["unet_name"] = unet
         if "lora" in r:
             lora = wf[r["lora"]]["inputs"]["lora_1"]
             lora["on"] = bool(lora_on)

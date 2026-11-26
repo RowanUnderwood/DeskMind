@@ -110,10 +110,13 @@ class JobQueue:
         client = ComfyClient(c["url"], c["workflow"])
         if not client.alive():
             raise RuntimeError("ComfyUI is not running")
+        model = cfg.comfy_model() if "unet" in client.roles else ""
         wf, seed = client.build(job.prompt, seed=job.seed if job.seed >= 0 else None, steps=p["steps"],
                                 shortside=p["shortside"], lora_on=p["lora_on"],
-                                lora_strength=p["lora_strength"])
-        log.info("job %d: %s, %d steps, short side %d", job.id, c["workflow"], p["steps"], p["shortside"])
+                                lora_strength=p["lora_strength"], unet=model or None)
+        model = model or client.default_unet() or ""
+        log.info("job %d: %s, model %s, %d steps, short side %d", job.id, c["workflow"], model or "-",
+                 p["steps"], p["shortside"])
         job.seed = seed
         steps_weight = 0.9
 
@@ -129,7 +132,7 @@ class JobQueue:
         settings = cfg.dither_settings()
         settings.mode = job.mode
         meta = self.store.add(image, job.prompt, settings, title=job.title, seed=seed,
-                              original_prompt=job.original_prompt)
+                              original_prompt=job.original_prompt, model=model)
         self._update(job, status="done", progress=1.0, text="done", image_id=meta["id"],
                      title=meta["title"], finished=time.time())
         log.info("job %d done: %s (%s)", job.id, meta["id"], meta["title"])

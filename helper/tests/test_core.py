@@ -304,6 +304,18 @@ def test_workflows():
         assert c.template[r["prompt"]]["inputs"]["text"] != "a red cube"     # template untouched
     assert ComfyClient(workflow="workflows/krea2_tandy.json").roles["prompt"] == "6"   # through the Rebalance node
     assert ComfyClient(workflow="workflows/krea2_fine_v5.json").roles["prompt"] == "104"
+    for name, nid, default in (("workflows/krea2_tandy.json", "1", "krea2_turbo_fp8.safetensors"),
+                               ("workflows/krea2_fine_v5.json", "106:1", "Krea 2 fineV5INT8FP8_v5BF16.safetensors")):
+        c = ComfyClient(workflow=name)
+        assert c.roles["unet"] == nid and c.default_unet() == default, (name, c.roles)
+        wf, _ = c.build("x", seed=1)
+        assert wf[nid]["inputs"]["unet_name"] == default                     # no override: the workflow's own
+        wf, _ = c.build("x", seed=1, unet="Krea2_Turbo_fp8mixed.safetensors")
+        assert wf[nid]["inputs"]["unet_name"] == "Krea2_Turbo_fp8mixed.safetensors"
+        assert c.template[nid]["inputs"]["unet_name"] == default             # template untouched
+    from mindserver.comfy import is_krea, list_unets
+    assert is_krea("Krea 2 museByStableYogi_v35Int8Extended.safetensors") and not is_krea("flux1-krea-dev_fp8_scaled.safetensors")
+    assert list_unets("http://127.0.0.1:9", timeout=0.5) is None              # nothing listening
     print("workflows ok")
 
 
@@ -325,6 +337,19 @@ def test_profiles():
         cfg2 = Config(path)
         assert cfg2.comfy_profile()["steps"] == 10 and "bogus" not in cfg2["comfy"]["profiles"]["workflows/krea2_fine_v5.json"]
         assert cfg2.comfy_profile("workflows/krea2_tandy.json")["steps"] == 9
+        # Per-model profiles: a model inherits the workflow's values until it has its own.
+        tandy, m = "workflows/krea2_tandy.json", "Krea2_Turbo_fp8mixed.safetensors"
+        assert cfg2.comfy_model(tandy) == "" and cfg2.comfy_model() == ""
+        assert cfg2.comfy_profile(tandy, m) == cfg2.comfy_profile(tandy)
+        cfg2.set_comfy_profile(tandy, m, steps=6)
+        cfg2.set_comfy_model(tandy, m)
+        assert cfg2.comfy_profile(tandy)["steps"] == 6 and cfg2.comfy_profile(tandy)["shortside"] == 640
+        assert cfg2.comfy_profile(tandy, "")["steps"] == 9                   # workflow default unchanged
+        cfg2.save()
+        cfg3 = Config(path)
+        assert cfg3.comfy_model(tandy) == m and cfg3.comfy_profile(tandy)["steps"] == 6
+        assert cfg3.comfy_model() == ""                                      # active workflow is fine_v5
+        assert set(cfg3.comfy_profile(tandy)) == {"steps", "shortside", "lora_on", "lora_strength"}
     print("profiles ok")
 
 

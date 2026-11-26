@@ -38,7 +38,9 @@ DEFAULTS = {
         "lora_on": True,
         "lora_strength": 1.0,
         # Per-workflow steps/shortside/lora_on/lora_strength (key = "workflow"); a missing value
-        # falls back to the flat ones above (settings from before profiles).
+        # falls back to the flat ones above (settings from before profiles).  A profile may also
+        # hold "model" (the chosen UNET, "" = the workflow's own) and "models": {unet: {steps...}},
+        # whose missing values fall back to the workflow's.
         "profiles": {
             "workflows/krea2_fine_v5.json": {"steps": 12},
         },
@@ -101,16 +103,33 @@ class Config:
     def __getitem__(self, key):
         return self.data[key]
 
-    def comfy_profile(self, workflow: str | None = None) -> dict:
-        """steps, shortside, lora_on, lora_strength for a workflow (default: the active one)."""
+    def comfy_model(self, workflow: str | None = None) -> str:
+        """The UNET chosen for a workflow (default: the active one); "" = the workflow's own."""
         c = self.data["comfy"]
+        return c["profiles"].get(workflow or c["workflow"], {}).get("model", "") or ""
+
+    def set_comfy_model(self, workflow: str, model: str) -> None:
+        self.data["comfy"]["profiles"].setdefault(workflow, {})["model"] = model or ""
+
+    def comfy_profile(self, workflow: str | None = None, model: str | None = None) -> dict:
+        """steps, shortside, lora_on, lora_strength for a workflow (default: the active one) and
+        model (default: the one chosen for that workflow)."""
+        c = self.data["comfy"]
+        workflow = workflow or c["workflow"]
+        prof = c["profiles"].get(workflow, {})
         p = {k: c[k] for k in PROFILE_KEYS}
-        p.update(c["profiles"].get(workflow or c["workflow"], {}))
+        p.update({k: v for k, v in prof.items() if k in PROFILE_KEYS})
+        model = self.comfy_model(workflow) if model is None else model
+        if model:
+            p.update({k: v for k, v in prof.get("models", {}).get(model, {}).items() if k in PROFILE_KEYS})
         return p
 
-    def set_comfy_profile(self, workflow: str, **values) -> None:
-        self.data["comfy"]["profiles"].setdefault(workflow, {}).update(
-            {k: v for k, v in values.items() if k in PROFILE_KEYS})
+    def set_comfy_profile(self, workflow: str, model: str = "", **values) -> None:
+        """Store values for a workflow, or for one model in it (model != "")."""
+        prof = self.data["comfy"]["profiles"].setdefault(workflow, {})
+        if model:
+            prof = prof.setdefault("models", {}).setdefault(model, {})
+        prof.update({k: v for k, v in values.items() if k in PROFILE_KEYS})
 
     def dither_settings(self) -> DitherSettings:
         return DitherSettings.from_dict(self.data["dither"])

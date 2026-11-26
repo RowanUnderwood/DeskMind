@@ -30,7 +30,8 @@ def main():
         return 1
     p = cfg.comfy_profile()
     wf, seed = c.build(prompt, steps=p["steps"], shortside=p["shortside"],
-                       lora_on=p["lora_on"], lora_strength=p["lora_strength"])
+                       lora_on=p["lora_on"], lora_strength=p["lora_strength"],
+                       unet=cfg.comfy_model() or None)
     print(f"seed {seed}: {prompt}")
     t0 = time.time()
     img = c.run(wf, progress=lambda f, t: print(f"  {t}" + (f" ({f:.0%})" if f is not None else "")))

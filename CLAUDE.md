@@ -427,6 +427,15 @@ in 10.1 s on the 4090. NInfer answers as model `qwen3.8-27b`.
   "krea2SimpleFine (b)(API)" export, unchanged (UI version in `workflows\ui\`): 12 steps, no LoRA, 1048x784 at short side 768,
   about 25 s vs 18 s for turbo, photographic rather than graphic. The UI file's subgraph has stale inner model names
   (`Krea2_FineV4_INT8`, `qwen3vl_4b_int8_convrot`); harmless while the promoted outer values are used.
+- **Model dropdown (2026-11-26).** Under Workflow: the diffusion model (UNET) from ComfyUI's `/object_info/UNETLoader`
+  (`comfy.list_unets`), filtered to Krea2 names (`is_krea`: "krea" and not "flux"), "Show all" lists everything. First entry
+  "Workflow default" = no override. `find_roles` role `unet` = the UNETLoader behind the KSampler's model input; `build(unet=)`
+  patches `unet_name`. Saved as `profiles[wf]["model"]`; steps/size/LoRA per model in `profiles[wf]["models"][unet]`, falling
+  back to the workflow's (`comfy_model()`, `comfy_profile(wf, model)`, `set_comfy_profile(wf, model, ...)`). Applies to Create and
+  chat draws too; picture meta JSON gets `model`, shown in Gallery info. Live: the two installed models swap between both workflows
+  fine. **Not every "krea" file works with the plain UNETLoader:** `Krea2_Turbo_fp8mixed` fails in the KSampler ("mat1 ... divisible
+  by 16", with or without LoRA) and `Krea2-Turbo-int8-ConvRot` in the loader ("Unknown quantization format"; needs a ConvRot loader).
+  Others in the list are untested.
 - `tools\card_install.ps1`: mtools calls get `</dev/null` (a name-clash question once hung it for 40 minutes), steps are
   timestamped, and it logs to `tools\card_install.log` when run as `... *> card_install.log`.
 - **Delete Everywhere / rename (2026-10-04, on the card: backups `..._before/after-deskmind-deletefix.img`).** Delete Everywhere used to delete the
